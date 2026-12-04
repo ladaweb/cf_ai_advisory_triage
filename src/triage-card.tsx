@@ -1,6 +1,7 @@
 import { code } from "@streamdown/code";
 import { Streamdown } from "streamdown";
 import { ApprovalControls } from "./approval-controls";
+import { VERDICTS } from "./findings-panel";
 import { canRemediate, type CardFinding } from "./remediation";
 
 type Approve = (service: string, note: string) => Promise<unknown>;
@@ -16,7 +17,8 @@ function FindingRow({
   return (
     <li className="space-y-1">
       <div className="text-sm">
-        <span className="font-mono">{service}</span>: {verdict}
+        <span className="font-mono">{service}</span>:{" "}
+        {verdict === "remediated" ? VERDICTS.remediated.label : verdict}
         {remediatedAt &&
           ` (recorded ${new Date(remediatedAt).toLocaleString()})`}
       </div>
@@ -54,7 +56,7 @@ export function TriageCard({
       {actionable.length > 0 && (
         <div className="border-t border-kumo-line p-3">
           <p className="mb-2 text-sm font-semibold">
-            Approve remediation (marks the finding as remediated)
+            Approve: the finding is {VERDICTS.remediated.label}
           </p>
           <ul className="space-y-3">
             {actionable.map((finding) => (

@@ -77,6 +77,12 @@ export function summarize(assessment: Assessment) {
   ].filter(Boolean);
   blocks.push(`Extracted from the advisory:\n\n${extracted.join("\n")}`);
 
+  if (assessment.resolvedAlias) {
+    blocks.push(
+      `**Package alias resolved:** ${code(extraction.package)} was matched to the inventory package ${code(assessment.resolvedAlias)}. Check that the advisory means that package.`
+    );
+  }
+
   const numbersFound = !unverifiedFields.some(
     (field) => field === "affectedRanges" || field === "fixedVersion"
   );

@@ -12,6 +12,8 @@ export type CaseFinding = {
 
 export type CaseDetails = {
   package: string;
+  /** The advisory's name, when it was resolved to `package` as an alias */
+  resolvedFrom?: string;
   ecosystem: string;
   affectedRanges: string[];
   unverifiedFields: string[];

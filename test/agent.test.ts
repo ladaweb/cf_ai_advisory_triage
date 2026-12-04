@@ -493,3 +493,43 @@ describe("findings panel data", () => {
     expect(html).toContain("not covered");
   });
 });
+
+describe("a resolved alias in the panel", () => {
+  it("records the inventory package, its version and the advisory's name", async () => {
+    const agent = startAgent();
+    const caseId = await agent.startTriage(ADVISORY);
+    agent.saveTriage(caseId, {
+      status: "assessed",
+      resolvedAlias: "express",
+      extraction: {
+        ecosystem: "npm",
+        package: "express.js",
+        affectedRanges: ["<4.19.2"]
+      },
+      unverifiedFields: [],
+      findings: [
+        {
+          service: "checkout-api",
+          verdict: "affected",
+          reason: "r",
+          unverified: false
+        }
+      ]
+    });
+    const cases = await agent.getCases();
+    expect(cases[0].details).toMatchObject({
+      package: "express",
+      resolvedFrom: "express.js"
+    });
+    expect(cases[0].findings[0].version).toBe("4.17.1");
+    const html = renderToStaticMarkup(
+      createElement(FindingsPanel, {
+        cases,
+        selectedId: null,
+        onSelect: () => {},
+        onApprove: async () => {}
+      })
+    );
+    expect(html).toContain("Package alias resolved");
+  });
+});

@@ -133,16 +133,19 @@ export class TriageAgent extends AIChatAgent<Env> {
     const sql = this.sql.bind(this);
     const { extraction, unverifiedFields, status } = assessment;
     const name = (value: string) => normalizeName(value, extraction.ecosystem);
+    const { resolvedAlias } = assessment;
+    const matched = resolvedAlias ?? extraction.package;
     const versions: Record<string, string> = {};
     for (const row of listInventory(sql)) {
-      if (name(row.package) !== name(extraction.package)) continue;
+      if (name(row.package) !== name(matched)) continue;
       const version = row.version || "(version unknown)";
       versions[row.service] = versions[row.service]
         ? `${versions[row.service]}, ${version}`
         : version;
     }
     saveCaseDetails(sql, caseId, {
-      package: extraction.package,
+      package: matched,
+      ...(resolvedAlias && { resolvedFrom: extraction.package }),
       ecosystem: extraction.ecosystem,
       affectedRanges: extraction.affectedRanges,
       unverifiedFields,

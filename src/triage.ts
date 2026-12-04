@@ -2,7 +2,7 @@
 // calling matchAdvisory, so unverified evidence can never clear a service.
 import type { InventoryRow } from "./db";
 import type { Extraction } from "./extract";
-import { matchAdvisory, type Finding } from "./matcher";
+import { matchAdvisory, normalizeName, type Finding } from "./matcher";
 
 export type TriageFinding = Finding & {
   /** The verdict rests on ranges not verified against the advisory text */
@@ -16,11 +16,29 @@ export type TriageFinding = Finding & {
 export type Assessment = {
   extraction: Extraction;
   unverifiedFields: string[];
+  /** Inventory package matched in place of the extracted npm name */
+  resolvedAlias?: string;
 } & (
   | { status: "could_not_assess"; reason: string }
   | { status: "no_matching_services"; note: string }
   | { status: "assessed"; findings: TriageFinding[] }
 );
+
+// "express.js" or "expressjs" means express, if the inventory has express and not
+// the literal name. The base could be a different package, so the summary says so.
+function resolveAlias(
+  { ecosystem, package: name }: Extraction,
+  inventory: InventoryRow[]
+) {
+  if (ecosystem !== "npm") return undefined;
+  const full = normalizeName(name, "npm");
+  const base = full.replace(/\.?js$/, "");
+  const listed = (wanted: string) =>
+    inventory.some((row) => normalizeName(row.package, "npm") === wanted);
+  return base && base !== full && !listed(full) && listed(base)
+    ? base
+    : undefined;
+}
 
 export function assessExtraction(
   result: { extraction: Extraction; unverifiedFields: string[] },
@@ -37,7 +55,14 @@ export function assessExtraction(
     };
   }
 
-  const matches = matchAdvisory(result.extraction, inventory, now);
+  const resolvedAlias = resolveAlias(result.extraction, inventory);
+  const matches = matchAdvisory(
+    resolvedAlias
+      ? { ...result.extraction, package: resolvedAlias }
+      : result.extraction,
+    inventory,
+    now
+  );
   if (matches.length === 0) {
     return {
       ...result,
@@ -60,5 +85,10 @@ export function assessExtraction(
         : { ...finding, unverified }
   );
 
-  return { ...result, status: "assessed", findings };
+  return {
+    ...result,
+    ...(resolvedAlias && { resolvedAlias }),
+    status: "assessed",
+    findings
+  };
 }

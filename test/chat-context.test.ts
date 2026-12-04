@@ -53,3 +53,27 @@ describe("TriageCard", () => {
     expect(html).toContain("Affected: 1");
   });
 });
+
+describe("TriageCard remediation wording", () => {
+  const html = renderToStaticMarkup(
+    createElement(TriageCard, {
+      text: "t",
+      findings: [
+        { service: "a", verdict: "affected" },
+        {
+          service: "b",
+          verdict: "remediated",
+          remediatedAt: "2026-06-30T00:00:00Z"
+        }
+      ],
+      onApprove: async () => {}
+    })
+  );
+  const label = "marked remediated by reviewer (not re-verified)";
+
+  it("labels the remediated finding and explains Approve the same way", () => {
+    expect(html.split(label)).toHaveLength(3);
+    expect(html).not.toContain(": remediated");
+    expect(html).not.toContain("finding as remediated");
+  });
+});

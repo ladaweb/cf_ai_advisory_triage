@@ -119,6 +119,11 @@ export function FindingsPanel({
             {details.ecosystem} {details.package}, affected ranges:{" "}
             {details.affectedRanges.join(" ; ") || "none extracted"}
           </div>
+          {details.resolvedFrom && (
+            <div className="font-semibold">
+              Package alias resolved: the advisory says {details.resolvedFrom}.
+            </div>
+          )}
           {details.unverifiedFields.length > 0 && (
             <div className="font-semibold">
               Could not be verified against the advisory text:{" "}

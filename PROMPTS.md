@@ -436,3 +436,15 @@ In PROMPTS.md, don't write my review notes. Leave the "Result / my review" lines
 
 RULES: keep every existing safety rule and test. If a step fails twice, stop that step, leave it uncommitted, and describe the problem instead of forcing it. At the end, write a short report: what's done, the live URL, the eval numbers, final test count, anything that failed, and what I should click-test in the browser.
 ~~~~
+### 2026-12-04 18:47 UTC
+
+~~~~
+Fixes from the eval report. Read README.md and evals/RESULTS.md first.
+1. Package aliases: the model extracted "express.js" and the result was "no matching services" although checkout-api runs an affected express. Add general npm alias handling: if an extracted npm name ends in ".js" or "js" and the base name is in the inventory, match the base name and say in the summary that the alias was resolved. Keep all source-verification checks. Add tests.
+2. Rerun `npm run evals`. Update evals/RESULTS.md and the README eval table to show BOTH the original numbers and the new ones, and say this fix was made after the evals exposed the miss. Don't change anything else to improve the numbers.
+3. Triage card wording: wherever the card shows a remediated finding or the Approve button text, use "marked remediated by reviewer (not re-verified)", the same as the findings panel.
+4. CI: add `npm test` to the GitHub Actions Sanity Check workflow so CI runs the tests.
+5. Run all tests, the format check, tsc, lint and build. Then `npm run deploy`, and run scripts/check-live.mjs against https://cf-ai-advisory-triage.ladadulina.workers.dev.
+6. Commit "Resolve npm .js aliases, rerun evals, CI runs tests" and push. Include PROMPTS.md as it is; don't edit it.
+At the end, report: the before and after eval numbers, the test count, whether check-live passed, and anything that failed.
+~~~~

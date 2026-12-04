@@ -106,3 +106,15 @@ describe("summarize", () => {
     expect(text).toContain("\\<img src=x\\> \\[link\\](y)");
   });
 });
+
+describe("summarize with a resolved alias", () => {
+  it("says which inventory package was matched", () => {
+    const text = summarize({
+      ...assessed([finding("a", "affected")]),
+      resolvedAlias: "express"
+    });
+    expect(text).toContain("Package alias resolved");
+    expect(text).toContain("`express`");
+    expect(summarize(assessed([]))).not.toContain("alias");
+  });
+});
