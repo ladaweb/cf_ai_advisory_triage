@@ -1,245 +1,184 @@
-# Agent Starter
+# Advisory Triage
 
-![npm i agents command](./npm-agents-banner.svg)
+**Live:** https://cf-ai-advisory-triage.ladadulina.workers.dev
 
-<a href="https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/agents-starter"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"/></a>
+Paste a security advisory and click **Triage this advisory**. An LLM on Workers
+AI extracts the package and affected version ranges, a Cloudflare Workflow checks
+them against a service inventory held in the agent's SQLite database, and
+deterministic code reports each matching service as affected, not affected or
+unknown. A reviewer can then approve a remediation. The inventory is fake demo
+data, and each visitor gets a separate copy. This is a demonstration, not a
+production security tool: read [Known issues](#known-issues) before relying on
+any result.
 
-A starter template for building AI chat agents on Cloudflare, powered by the [Agents SDK](https://developers.cloudflare.com/agents/).
+## The four required parts
 
-Uses Workers AI (no API key required), with tools for weather, timezone detection, calculations with approval, task scheduling, and vision (image input).
+| Part                    | What it is here                                                                  | Files                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| LLM                     | Llama 3.3 on Workers AI: JSON-mode extraction, plus chat                         | [`src/extract.ts`](src/extract.ts), [`src/server.ts`](src/server.ts)                                                           |
+| Workflow / coordination | `TriageWorkflow`: extract, load inventory, assess, save; started by the agent    | [`src/workflow.ts`](src/workflow.ts), [`src/server.ts`](src/server.ts), [`wrangler.jsonc`](wrangler.jsonc)                     |
+| Chat input              | React chat UI with the triage button, result card and findings panel             | [`src/app.tsx`](src/app.tsx), [`src/triage-card.tsx`](src/triage-card.tsx), [`src/findings-panel.tsx`](src/findings-panel.tsx) |
+| Memory / state          | Durable Object SQLite: inventory, cases, findings, remediations and chat history | [`src/db.ts`](src/db.ts), [`src/server.ts`](src/server.ts)                                                                     |
 
-## Quick start
+## How it works
+
+```mermaid
+flowchart TD
+  UI["Browser: chat, triage button, findings panel"]
+  Agent["TriageAgent (one Durable Object per visitor)"]
+  DB[("SQLite: inventory, cases, findings")]
+  WF["TriageWorkflow"]
+  LLM["Workers AI: Llama 3.3"]
+  Check["Code: schema and source verification"]
+  Match["Code: version matcher and safety rules"]
+
+  UI -- "startTriage(advisory)" --> Agent
+  Agent -- "runWorkflow" --> WF
+  WF -- "1. extract" --> LLM
+  LLM --> Check
+  WF -- "2. load inventory (RPC)" --> Agent
+  Check -- "3. assess" --> Match
+  WF -- "4. save findings (RPC)" --> Agent
+  Agent <--> DB
+  Agent -- "summary card, panel updates" --> UI
+  UI -- "Approve: markRemediated" --> Agent
+  UI -- "chat message" --> Agent
+  Agent -- "only if the code guard allows it" --> LLM
+```
+
+## Design decisions
+
+- **The LLM only extracts; code decides.** The model turns text into a package,
+  ecosystem and version ranges. [`src/matcher.ts`](src/matcher.ts) alone decides
+  whether a version is affected.
+- **Unknown is never "not affected".** An empty or unreadable version, an
+  inventory row not seen for 30 days, or an unusable range gives `unknown`. A
+  package no service lists gives "no matching services", with a note that the
+  inventory may be incomplete.
+- **Source verification.** The package name must be a valid name that appears in
+  the advisory, otherwise nothing is assessed. Every version number in the ranges
+  and fixed version must appear in the text, otherwise no service can be reported
+  `not_affected`. This catches invented numbers, not wrong operators, so the
+  extracted ranges are always shown for a person to compare.
+- **Triage and approval are UI actions, not model tool calls.** Llama 3.3 tool
+  calling was unreliable here: with a tool attached it refused or called it for
+  unrelated questions. The only model tool left is a read-only inventory list,
+  attached only when code detects an inventory question.
+- **A deterministic chat guard.** A prompt rule did not stop the chat model from
+  giving verdicts. Messages that look like an advisory, or ask what is affected,
+  now get a fixed reply without calling the model
+  ([`src/advisory-intent.ts`](src/advisory-intent.ts)). Triage results are a
+  separate message type that the model cannot produce, and are left out of its
+  context.
+- **Per-visitor instances.** Each browser uses a random agent name kept in
+  localStorage, so visitors don't see or change each other's cases.
+
+## Eval results
+
+Six real advisories from [OSV](https://osv.dev), using their summary and details
+text and their exact ranges. One run each. Full output:
+[`evals/RESULTS.md`](evals/RESULTS.md).
+
+| Measure                                  | Result |
+| ---------------------------------------- | ------ |
+| Package extracted correctly              | 5/6    |
+| Ecosystem extracted correctly            | 6/6    |
+| Affected ranges extracted exactly        | 1/6    |
+| Verdicts correct                         | 5/6    |
+| Expected "unknown" reported as unknown   | 2/2    |
+| Services wrongly cleared as not affected | 0      |
+
+The code and prompts were not changed to improve these numbers.
+
+- **One real miss (express).** The model extracted `express.js`. That name
+  appears in the text and is a valid npm name, so it passed both checks, and the
+  result was "no matching services" although `checkout-api` runs an affected
+  version. "0 wrongly cleared" does not cover this: the service was left out.
+- **Range extraction is weak.** express and minimist lost a lower bound. pillow
+  gave `<=10.1.0` (what its text says) where OSV has `<10.2.0`. requests gained a
+  lower bound, `>=2.28.0`, which verification flagged. flask gave no ranges.
+- **Some verdicts are right despite wrong ranges.** The two `unknown` cases
+  would be unknown anyway because of the inventory row.
+
+The set is small, so treat these as examples of failure modes rather than rates.
+
+## Known issues
+
+### Doubled streaming in `workers-ai-provider`
+
+Llama 3.3 on Workers AI sends each streamed token, and each tool call fragment,
+twice in one event: at the top level and in `choices[0].delta`.
+`workers-ai-provider` 3.3.1 emits both, so replies were doubled and saved that
+way (4.0.1 has the same parsing code). [`src/dedupe-stream.ts`](src/dedupe-stream.ts)
+drops the top-level copy only when the delta copy is present, with regression
+tests. It also removes an empty `tools` list that Workers AI rejects.
+
+### Limitations
+
+- **Prompt injection:** pasted advisory text is untrusted. It goes to the
+  extraction model and stays in the chat model's context. Instructions hidden in
+  it could skew the extracted fields or chat replies. Code checks catch invented
+  package names and version numbers, but not a wrong operator, a number used in
+  the wrong place or a dropped range, so compare the ranges with the advisory.
+  The model cannot change findings: only the Approve button's agent method can.
+- **No authentication:** the random instance name is the only protection. Anyone
+  who learns it can use that instance, and approvals don't record who approved.
+- **Detection limits:** the chat guard and the inventory detection are pattern
+  based. Unusual phrasings reach the chat model, which may then give an opinion,
+  and some general questions are redirected.
+- **"Remediated" is not re-verified:** it records a reviewer's decision. The
+  inventory isn't checked or updated.
+- **Package aliases** such as `express.js` can end in "no matching services".
+- **Versions:** comparison uses semver. Python versions beyond plain numbers
+  (`rc`, `post`, local, epochs) are reported `unknown`.
+- **Coverage:** services missing from the inventory are not covered. The
+  inventory is seeded demo data with a simulated sync.
+- **Card actions:** clearing the chat removes the result card; approve from the
+  findings panel instead.
+
+## Run locally
+
+Requires Node.js (developed on Node 26) and a Cloudflare account. Workers AI has
+no local simulator, so even local runs call your account.
 
 ```bash
-npx create-cloudflare@latest --template cloudflare/agents-starter
-cd agents-starter
 npm install
-npm run dev
+npx wrangler login
+npm run dev          # http://localhost:5173
 ```
 
-> **Cloudflare authentication is required to run locally.** This template uses
-> Workers AI with `"ai": { "remote": true }` in `wrangler.jsonc`, and Workers AI
-> has no local simulator — so `npm run dev` opens a remote proxy session against
-> Cloudflare and needs you to be authenticated. Either run `wrangler login` once
-> in an interactive terminal, or set a `CLOUDFLARE_API_TOKEN` environment
-> variable (e.g. in a `.env` file). No third-party (OpenAI/Anthropic) key is
-> needed, but a Cloudflare login is.
-
-Open [http://localhost:5173](http://localhost:5173) to see your agent in action.
-
-Try these prompts to see the different features:
-
-- **"What's the weather in Paris?"** — server-side tool (runs automatically)
-- **"What timezone am I in?"** — client-side tool (browser provides the answer)
-- **"Calculate 5000 \* 3"** — approval tool (asks you before running)
-- **"Remind me in 5 minutes to take a break"** — scheduling
-- **Drop an image and ask "What's in this image?"** — vision (image understanding)
-
-## Project structure
-
-```
-src/
-  server.ts    # Chat agent with tools and scheduling
-  app.tsx      # Chat UI built with Kumo components
-  client.tsx   # React entry point
-  styles.css   # Tailwind + Kumo styles
-```
-
-## What's included
-
-- **AI Chat** — Streaming responses powered by Workers AI via `AIChatAgent`
-- **Image input** — Drag-and-drop, paste, or click to attach images for vision-capable models
-- **Three tool patterns** — server-side auto-execute, client-side (browser), and human-in-the-loop approval
-- **Scheduling** — one-time, delayed, and recurring (cron) tasks
-- **Reasoning display** — shows model thinking as it streams, collapses when done
-- **Debug mode** — toggle in the header to inspect raw message JSON for each message
-- **Kumo UI** — Cloudflare's design system with dark/light mode
-- **Real-time** — WebSocket connection with automatic reconnection and message persistence
-
-## Making it your own
-
-### Name your project
-
-Update the name in `package.json` and `wrangler.jsonc` — the `name` in `wrangler.jsonc` becomes your deployed Worker's URL (`<name>.<subdomain>.workers.dev`).
-
-### Change the system prompt
-
-Edit the `system` string in `server.ts` to give your agent a different personality or focus area. This is the most impactful single change you can make.
-
-### Replace the demo tools with real ones
-
-The starter ships with demo tools (`getWeather` returns random data, `calculate` does basic arithmetic). Replace them with real implementations:
-
-```ts
-// In server.ts, replace a demo tool with a real API call:
-getWeather: tool({
-  description: "Get the current weather for a city",
-  inputSchema: z.object({ city: z.string() }),
-  execute: async ({ city }) => {
-    const res = await fetch(`https://api.weather.example/${city}`);
-    return res.json();
-  }
-}),
-```
-
-### Add your own tools
-
-Add new tools to the `tools` object in `server.ts`. There are three patterns:
-
-```ts
-// Auto-execute: runs on the server, no user interaction
-myTool: tool({
-  description: "...",
-  inputSchema: z.object({ /* ... */ }),
-  execute: async (input) => { /* return result */ }
-}),
-
-// Client-side: no execute function, browser provides the result
-// Handle it in app.tsx via the onToolCall callback
-browserTool: tool({
-  description: "...",
-  inputSchema: z.object({ /* ... */ })
-}),
-
-// Approval: add needsApproval to gate execution
-sensitiveTool: tool({
-  description: "...",
-  inputSchema: z.object({ /* ... */ }),
-  needsApproval: async (input) => true, // or conditional logic
-  execute: async (input) => { /* runs after approval */ }
-}),
-```
-
-### Customize scheduled task behavior
-
-When a scheduled task fires, `executeTask` runs on the server. It does its work and then uses `this.broadcast()` to notify connected clients (shown as a toast notification in the UI). Replace it with your own logic:
-
-```ts
-async executeTask(description: string, task: Schedule<string>) {
-  // Do the actual work
-  await sendEmail({ to: "user@example.com", subject: description });
-
-  // Notify connected clients
-  this.broadcast(
-    JSON.stringify({ type: "scheduled-task", description, timestamp: new Date().toISOString() })
-  );
-}
-```
-
-> **Why `broadcast()` instead of `saveMessages()`?** Injecting into chat history can cause the AI to see the notification as new context and re-trigger the same task in a loop. `broadcast()` sends a one-off event that the client displays separately from the conversation.
-
-### Remove scheduling
-
-If you don't need scheduling, remove `scheduleTask`, `getScheduledTasks`, and `cancelScheduledTask` from the tools object, the `executeTask` method, and the schedule-related imports (`getSchedulePrompt`, `scheduleSchema`, `Schedule`).
-
-### Add state beyond chat messages
-
-Use `this.setState()` and `this.state` for real-time state that syncs to all connected clients. See [Store and sync state](https://developers.cloudflare.com/agents/api-reference/store-and-sync-state/).
-
-### Add callable methods
-
-Expose agent methods as typed RPC that your client can call directly:
-
-```ts
-import { callable } from "agents";
-
-export class ChatAgent extends AIChatAgent<Env> {
-  @callable()
-  async getStats() {
-    return { messageCount: this.messages.length };
-  }
-}
-
-// Client-side:
-const stats = await agent.call("getStats");
-```
-
-See [Callable methods](https://developers.cloudflare.com/agents/api-reference/callable-methods/).
-
-### Connect to MCP servers
-
-Add external tools from MCP servers:
-
-```ts
-async onChatMessage(onFinish, options) {
-  // Connect to an MCP server
-  await this.mcp.connect("https://my-mcp-server.example/sse");
-
-  const result = streamText({
-    // ...
-    tools: {
-      ...myTools,
-      ...this.mcp.getAITools() // Include MCP tools
-    }
-  });
-}
-```
-
-See [MCP Client API](https://developers.cloudflare.com/agents/api-reference/mcp-client-api/).
-
-## Use a different AI model provider
-
-The starter uses [Workers AI](https://developers.cloudflare.com/workers-ai/) by default (no API key needed). To use a different provider:
-
-### OpenAI
+Checks:
 
 ```bash
-npm install @ai-sdk/openai
+npm test             # unit tests
+npm run check        # format, lint, type-check
+npx vite build
+npm run evals        # real model calls; rewrites evals/RESULTS.md
+node scripts/check-live.mjs http://localhost:5173   # smoke test, real triage
 ```
 
-```ts
-// In server.ts, replace the model:
-import { openai } from "@ai-sdk/openai";
-
-// Inside onChatMessage:
-const result = streamText({
-  model: openai("gpt-5.2")
-  // ...
-});
-```
-
-Create a `.env` file with your API key:
-
-```
-OPENAI_API_KEY=your-key-here
-```
-
-### Anthropic
-
-```bash
-npm install @ai-sdk/anthropic
-```
-
-```ts
-import { anthropic } from "@ai-sdk/anthropic";
-
-const result = streamText({
-  model: anthropic("claude-sonnet-4-20250514")
-  // ...
-});
-```
-
-Create a `.env` file with your API key:
-
-```
-ANTHROPIC_API_KEY=your-key-here
-```
+After changing bindings in `wrangler.jsonc`, run `npm run types`.
 
 ## Deploy
 
 ```bash
 npm run deploy
+node scripts/check-live.mjs https://<your-worker>.workers.dev
 ```
 
-Your agent is live on Cloudflare's global network. Messages persist in SQLite, streams resume on disconnect, and the agent hibernates when idle.
+## Next steps
 
-## Learn more
+1. Resolve package aliases against the inventory or registry, and warn when a
+   name is close to one in the inventory.
+2. Accept OSV records directly, so published ranges need no extraction.
+3. Add authentication, and record who approved each remediation.
+4. Use a real inventory source, and re-verify remediations against it.
+5. Compare Python versions with PEP 440 rules.
+6. Grow the eval set, repeat runs, and run the tests in CI.
 
-- [Agents SDK documentation](https://developers.cloudflare.com/agents/)
-- [Build a chat agent tutorial](https://developers.cloudflare.com/agents/getting-started/build-a-chat-agent/)
-- [Chat agents API reference](https://developers.cloudflare.com/agents/api-reference/chat-agents/)
-- [Workers AI models](https://developers.cloudflare.com/workers-ai/models/)
+## How this was built
 
-## License
-
-MIT
+Built with Claude Code. The prompts are in [`PROMPTS.md`](PROMPTS.md). The
+project started from Cloudflare's
+[agents-starter](https://github.com/cloudflare/agents-starter) (MIT license, see
+[`LICENSE`](LICENSE)).
