@@ -25,15 +25,15 @@
 	"durable_objects": {
 		"bindings": [
 			{
-				"class_name": "ChatAgent",
-				"name": "ChatAgent"
+				"class_name": "TriageAgent",
+				"name": "TriageAgent"
 			}
 		]
 	},
 	"migrations": [
 		{
 			"new_sqlite_classes": [
-				"ChatAgent"
+				"TriageAgent"
 			],
 			"tag": "v1"
 		}

@@ -93,3 +93,5 @@ AI-assisted coding was used to build this project with Claude Code. Below are th
 
 ## Follow-up prompts (debugging, fixes)
 _Add every extra prompt here in order: error messages you pasted, fixes you asked for. Leaving these in shows how you debug._
+
+## Full prompt log (recorded automatically by a Claude Code hook)
