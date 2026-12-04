@@ -237,3 +237,36 @@ Decisions:
   Triage will start from a UI action that calls an agent method, and approvals will be UI buttons calling agent methods.
 Then run the format check, tests, tsc, lint and build, and test "hello", "What is CVSS?", "What's in the inventory?" and the auth-service question in the running app.
 ~~~~
+
+### 2026-12-04 02:50 UTC
+
+~~~~
+cleaWrite a pure TypeScript module src/matcher.ts with NO AI calls. Write the vitest tests FIRST in test/matcher.test.ts, then the code.
+Install the semver package (and @types/semver as a dev dependency).
+Input: { ecosystem, package, affectedRanges: string[], fixedVersion?: string } plus inventory rows.
+Output for each inventory row with the same ecosystem + package: { service, verdict: "affected" | "not_affected" | "unknown", reason }.
+Rules:
+- Normalize ecosystems to OSV's canonical names ("npm", "PyPI") before comparing, so "pypi", "PYPI" and "PyPI" all match. An unrecognized ecosystem is an error, not a silent non-match.
+- Package names compare case-insensitively.
+- Verdict is "unknown" (never "not_affected") when: the version is empty or not valid semver, last_seen is older than 30 days, or the advisory has no usable range. The reason says which.
+- Missing evidence is never proof that a service is safe.
+Tests: in range, out of range, exactly the fixed version, invalid version, stale last_seen, package name case difference, ecosystem case difference ("pypi" vs "PyPI"), same package name in a different ecosystem, and an unknown ecosystem.
+Run the tests and show me the output.
+~~~~
+
+### 2026-12-04 02:56 UTC
+
+~~~~
+Good. Changes:
+- PyPI package names: normalize per PEP 503 (lowercase, runs of "-", "_" and "." become "-") before comparing, so python_dateutil matches python-dateutil. Add tests.
+- An inventory row with an unrecognized ecosystem should not stop the whole match. If its package name matches, give that row verdict "unknown" with a reason; otherwise skip it. Keep throwing for an unknown advisory ecosystem.
+- PyPI versions and ranges, safe normalization only: treat a plain numeric version like "4.2" or "4" as "4.2.0" / "4.0.0", and turn comma-separated PyPI ranges like ">=1.0,<2.0" into the semver form ">=1.0.0 <2.0.0".
+  Anything else non-semver (rc, post, local, epochs) stays "unknown". Add tests for each case.
+Don't change the other behavior. Run all tests, format check, tsc, lint and build.
+~~~~
+
+### 2026-12-04 04:35 UTC
+
+~~~~
+Yes, do that now: for PyPI, accept only the simple clause forms (>=, <=, ==, >, <, =, comma-separated). Anything else, including ^, ~, x-ranges, hyphen ranges and prerelease bounds, makes that range unusable so the result is "unknown". npm keeps full semver. Add tests, then run all tests, format check, tsc, lint and build.
+~~~~
