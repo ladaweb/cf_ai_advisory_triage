@@ -170,9 +170,23 @@ _Follow-up prompts in the log below: STEP 7 of the 05:36 UTC batch prompt._
 _Sent as part of one batch prompt for Steps 7–9 at 05:36 UTC (full text in the log)._
 
 **Result / my review:**
-- Kept: six real advisories from the OSV API for packages in the inventory, using OSV's own text and ranges, with no ranges written from memory. I told it not to change prompts or code to make the evals pass.
-- Results: package 5/6, ecosystem 6/6, ranges matched exactly 1/6, verdicts 5/6, correct "unknown" 2/2, and 0 services wrongly cleared as "not affected".
-- The package miss: the model extracted "express.js", so a service running an affected express got "no matching services". Exact range extraction is weak, which is why the summary always shows the extracted ranges for a person to check. Six advisories is a small set, so these numbers are a sanity check, not a benchmark.
+- Kept: six real advisories from the OSV API for packages in the inventory, using OSV's own text and ranges, with no ranges written from memory. I told it not to change prompts or code to make the evals pass, and prompts were never changed.
+- Three runs. Each fix was made after, and because of, what the run before it showed, so the later columns aren't an independent measure on this set:
+
+  | Measure | Original | After alias fix | After range fix |
+  | --- | --- | --- | --- |
+  | Package extracted correctly | 5/6 | 5/6 | 5/6 |
+  | Ecosystem extracted correctly | 6/6 | 6/6 | 6/6 |
+  | Affected ranges extracted exactly | 1/6 | 2/6 | 1/6 |
+  | Verdicts correct | 5/6 | 6/6 | 5/6 |
+  | Expected "unknown" reported as unknown | 2/2 | 2/2 | 2/2 |
+  | Services wrongly cleared as not affected | 0 | 0 | 0 |
+
+- express, step by step:
+  - Original run: the model extracted "express.js", so checkout-api got "no matching services" even though it runs an affected version. I added npm .js alias resolution.
+  - After the alias fix, express passed, but reading the report showed it passed only because of a bug. The extracted range "+4.19.2" was read by the semver library as "every version", and it passed source verification because the number is in the text. I had match-all ranges rejected.
+  - Now checkout-api is "unknown" ("a version range could not be interpreted"), where "affected" is expected. That is still a miss, but on the safe side, and I'd rather report it than keep a pass that came from a bug.
+- Range extraction is weak, and it varies between runs (requests was exact in one run and got an invented lower bound in the other two). That's why the summary always shows the extracted ranges for a person to check. Six advisories is a small set, so these numbers are a sanity check, not a benchmark.
 
 ---
 
@@ -187,8 +201,13 @@ _Sent as part of one batch prompt for Steps 7–9 at 05:36 UTC (full text in the
 
 **Result / my review:**
 - Kept: the README maps the four required parts to files, explains the design decisions and known limits (prompt injection, no authentication, detection limits, remediation not re-verified), and includes the eval results. NOTES.md was merged in.
-- Deployed to the live URL. A test script checked page load, a real triage, approval, the chat guard and separate per-visitor instances, and CI passed.
-- Follow-ups after reviewing the report: CI didn't run the tests, and the triage card said plain "remediated". I asked for both to be fixed along with the express.js alias miss.
+- Deployed to the live URL. A test script checks page load, a real triage, approval, the chat guard and separate per-visitor instances, and passed after every deploy.
+- Follow-ups after reviewing the reports:
+  - CI didn't run the tests, so I added `npm test`. CI now runs format, lint, type-check, 300 tests and Semgrep, and I updated the GitHub Actions versions to clear a Node 20 deprecation warning.
+  - The triage card said plain "remediated". It now matches the panel: "marked remediated by reviewer (not re-verified)".
+  - I fixed the express.js alias miss, then the match-all range bug (see Step 8).
+- Choice I accepted: one uninterpretable range makes the whole advisory "unknown", even if another range would match. It costs the express verdict, but "unknown" never clears a service. It also rejects match-nothing ranges like "<x", which could have wrongly cleared one.
+- Still open, and listed in the README: a mixed range like "+4.19.2 <5.0.0" is read as "<5.0.0", which is wider than intended. The fix is to require every part of a range to parse.
 
 ---
 
@@ -214,6 +233,7 @@ Then:
 - Change the page title to "Advisory Triage".
 Don't add anything else. Tell me what you changed.
 ~~~~
+
 ### (added by hand) Prompt-logging hook setup
 
 ~~~~
@@ -236,6 +256,7 @@ Finally, append this heading to the end of PROMPTS.md:
 ## Full prompt log (recorded automatically by a Claude Code hook)
 Don't change anything else.
 ~~~~
+
 ### 2026-12-04 01:15 UTC
 
 ~~~~
@@ -251,6 +272,7 @@ removed the demo tools, and set the title to "Advisory Triage". Now:
 - Run the formatter so `oxfmt --check` passes.
 Then run type-check, lint and build and tell me the results.
 ~~~~
+
 ### 2026-12-04 01:21 UTC
 
 ~~~~
@@ -259,6 +281,7 @@ Good. Keep the 40,000-character history cap and the approval UI. Two more:
 - Add a .gitattributes with "* text=auto eol=lf".
 Then re-run the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 01:26 UTC
 
 ~~~~
@@ -270,6 +293,7 @@ Find the root cause before changing anything. Check:
 - whether the Workers AI provider (workers-ai-provider with Llama 3.3) emits each text delta twice; log the raw stream deltas on the server to confirm.
 Explain the cause, then make the smallest fix, and tell me how to verify it.
 ~~~~
+
 ### 2026-12-04 01:35 UTC
 
 ~~~~
@@ -282,6 +306,7 @@ Seed inventory once with about 10 rows of clearly fake services (checkout-api, a
 Make 2 rows have last_seen older than 30 days, and 1 row with an empty version.
 Add a read-only tool list_inventory the model can call. Use parameterized SQL only.
 ~~~~
+
 ### 2026-12-04 02:35 UTC
 
 ~~~~
@@ -295,6 +320,7 @@ Decisions:
   Triage will start from a UI action that calls an agent method, and approvals will be UI buttons calling agent methods.
 Then run the format check, tests, tsc, lint and build, and test "hello", "What is CVSS?", "What's in the inventory?" and the auth-service question in the running app.
 ~~~~
+
 ### 2026-12-04 02:50 UTC
 
 ~~~~
@@ -310,6 +336,7 @@ Rules:
 Tests: in range, out of range, exactly the fixed version, invalid version, stale last_seen, package name case difference, ecosystem case difference ("pypi" vs "PyPI"), same package name in a different ecosystem, and an unknown ecosystem.
 Run the tests and show me the output.
 ~~~~
+
 ### 2026-12-04 02:56 UTC
 
 ~~~~
@@ -320,11 +347,13 @@ Good. Changes:
   Anything else non-semver (rc, post, local, epochs) stays "unknown". Add tests for each case.
 Don't change the other behavior. Run all tests, format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 04:35 UTC
 
 ~~~~
 Yes, do that now: for PyPI, accept only the simple clause forms (>=, <=, ==, >, <, =, comma-separated). Anything else, including ^, ~, x-ranges, hyphen ranges and prerelease bounds, makes that range unusable so the result is "unknown". npm keeps full semver. Add tests, then run all tests, format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 04:37 UTC
 
 ~~~~
@@ -340,6 +369,7 @@ Check whether the dedupe-stream issue affects a non-streaming call too.
 Add tests that mock the AI binding: a correct answer, a made-up package name, broken JSON, and a PyPI advisory with comma-separated ranges.
 Then run one real extraction against a short advisory and show me the raw model output and the validated result.
 ~~~~
+
 ### 2026-12-04 04:41 UTC
 
 ~~~~
@@ -350,6 +380,7 @@ Agreed, close that gap:
 - Keep the extracted ranges in the result so the summary can show them, because a wrong operator (< vs <=) can't be detected automatically and a person should compare them with the advisory.
 Add tests: an invented range number, a fixedVersion not in the text, a padded match ("2.3" vs "2.3.0"), and the downgrade from not_affected to unknown. Then run all tests, the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 04:44 UTC
 
 ~~~~
@@ -357,6 +388,7 @@ Yes, close that gap: if package is unverified, triage returns an explicit "could
 Also make a zero-match result explicit ("no_matching_services", with the note that the inventory may be incomplete) so nothing can present an empty list as all clear.
 Add tests for both, then run all tests, the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 04:49 UTC
 
 ~~~~
@@ -376,6 +408,7 @@ https://developers.cloudflare.com/agents/agent-class/run-workflows/
 - Even when every finding is not_affected, the summary must still show the extracted ranges and say services missing from the inventory are not covered.
 Then run `npx wrangler types`, all tests, tsc, lint and build, and test it end to end in the running app with the lodash advisory.
 ~~~~
+
 ### 2026-12-04 04:57 UTC
 
 ~~~~
@@ -384,6 +417,7 @@ Also add a test for the failure handler (extraction fails after retries → case
 Confirm saveTriage is intentionally not callable from the client.
 Then run all tests, the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 05:10 UTC
 
 ~~~~
@@ -395,6 +429,7 @@ Testing in the browser found three issues:
 3. The lodash advisory warned "ecosystem could not be verified" because it doesn't say "npm". Also accept JavaScript, TypeScript and Node.js as npm hints. It stays a warning only.
 Add tests for each, run all tests, the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 05:17 UTC
 
 ~~~~
@@ -402,6 +437,7 @@ Yes, add it: when a chat message looks like an advisory (CVE/GHSA id, or "vulner
 "To check our services, paste the advisory and click 'Triage this advisory'. Results appear in the Triage result card."
 Put the detection in its own function with tests. Accept that unusual phrasings may slip through. Then run all tests, the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 05:21 UTC
 
 ~~~~
@@ -413,6 +449,7 @@ Then add human approval for remediation without model tool calls:
 Add tests for approve, reject and an invalid caseId, update the callable-methods test, and note the prompt-injection limitation for the README later.
 Then run all tests, the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 05:29 UTC
 
 ~~~~
@@ -422,6 +459,7 @@ Color verdicts (affected red, unknown amber, not affected gray, remediated green
 Allow switching to earlier cases. Use the starter's existing UI components; no new libraries.
 Add tests for the data the panel loads, then run all tests, the format check, tsc, lint and build.
 ~~~~
+
 ### 2026-12-04 05:36 UTC
 
 ~~~~
@@ -436,6 +474,7 @@ In PROMPTS.md, don't write my review notes. Leave the "Result / my review" lines
 
 RULES: keep every existing safety rule and test. If a step fails twice, stop that step, leave it uncommitted, and describe the problem instead of forcing it. At the end, write a short report: what's done, the live URL, the eval numbers, final test count, anything that failed, and what I should click-test in the browser.
 ~~~~
+
 ### 2026-12-04 18:47 UTC
 
 ~~~~
@@ -460,4 +499,9 @@ Fix the range-validation gap you reported, then rerun evals.
 5. Run all tests, the format check, tsc, lint and build. Then `npm run deploy` and scripts/check-live.mjs. Don't edit PROMPTS.md, but include it in the commit.
 6. Commit "Reject match-all version ranges, rerun evals" and push, then watch CI.
 Report the three-column eval table, the test count, check-live and CI results, and anything that failed.
+~~~~
+### 2026-12-04 19:38 UTC
+
+~~~~
+Add one item to README.md's known issues: "Mixed ranges: a range like "+4.19.2 <5.0.0" is read as "<5.0.0" because the semver library drops the uninterpretable part, which is wider than intended. Fix: require every part of a range to parse." Change nothing else. Run the format check, then commit "Document mixed-range gap" with PROMPTS.md and README.md, and push.
 ~~~~

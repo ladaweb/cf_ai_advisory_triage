@@ -136,6 +136,9 @@ tests. It also removes an empty `tools` list that Workers AI rejects.
 - **Package aliases:** only an npm name ending in `.js` or `js` is resolved, and
   only to a name in the inventory. The base could be a different package, so check
   it. Other aliases can still end in "no matching services".
+- **Mixed ranges:** a range like "+4.19.2 <5.0.0" is read as "<5.0.0" because the
+  semver library drops the uninterpretable part, which is wider than intended.
+  Fix: require every part of a range to parse.
 - **Versions:** comparison uses semver. Python versions beyond plain numbers
   (`rc`, `post`, local, epochs) are reported `unknown`.
 - **Coverage:** services missing from the inventory are not covered. The
