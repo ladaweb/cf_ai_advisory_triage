@@ -1,53 +1,31 @@
 import { createWorkersAI } from "workers-ai-provider";
-import { routeAgentRequest } from "agents";
+import { callable, routeAgentRequest } from "agents";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
-import {
-  stepCountIs,
-  streamText,
-  tool,
-  type ModelMessage,
-  type UIMessage
-} from "ai";
+import { stepCountIs, streamText, tool, type UIMessage } from "ai";
 import { z } from "zod";
-import { initDatabase, inventoryNames, listInventory } from "./db";
-import { isInventoryQuestion } from "./inventory-intent";
 import {
-  MAX_CONTEXT_CHARS,
-  MAX_CONTEXT_MESSAGES,
-  MAX_MESSAGE_CHARS,
-  MESSAGE_TOO_LONG
-} from "./limits";
+  createCase,
+  initDatabase,
+  inventoryNames,
+  listInventory,
+  saveFindings,
+  setCaseStatus
+} from "./db";
+import { summarize } from "./summary";
+import { needsTriage, TRIAGE_REDIRECT } from "./advisory-intent";
+import {
+  INVENTORY_PROMPT,
+  messageText,
+  recentMessages,
+  SYSTEM_PROMPT,
+  TRIAGE_PART
+} from "./context";
+import type { Assessment } from "./triage";
+import { isInventoryQuestion } from "./inventory-intent";
+import { MAX_MESSAGE_CHARS, MESSAGE_TOO_LONG } from "./limits";
 import { withDedupedStream } from "./dedupe-stream";
 
-const SYSTEM_PROMPT =
-  "You help an engineer triage security advisories. Be precise and say when you don't know.";
-const INVENTORY_PROMPT = "Use list_inventory for questions about what we run.";
-
-function messageText(message: UIMessage) {
-  return message.parts
-    .map((part) => (part.type === "text" ? part.text : ""))
-    .join("");
-}
-
-// Text only, newest first until a limit is reached. Oversized user messages stay
-// in the chat history but are never sent to the model.
-function recentMessages(messages: UIMessage[]): ModelMessage[] {
-  const recent: { role: "user" | "assistant"; content: string }[] = [];
-  let total = 0;
-
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const { role } = messages[i];
-    const content = messageText(messages[i]);
-    if (role === "system" || !content) continue;
-    if (role === "user" && content.length > MAX_MESSAGE_CHARS) continue;
-    total += content.length;
-    if (recent.length > 0 && total > MAX_CONTEXT_CHARS) break;
-    recent.unshift({ role, content });
-    if (recent.length === MAX_CONTEXT_MESSAGES) break;
-  }
-
-  return recent;
-}
+export { TriageWorkflow } from "./workflow";
 
 export class TriageAgent extends AIChatAgent<Env> {
   maxPersistedMessages = 100;
@@ -55,6 +33,121 @@ export class TriageAgent extends AIChatAgent<Env> {
 
   onStart() {
     initDatabase(this.sql.bind(this));
+  }
+
+  // Called by the UI button, never by the model
+  @callable()
+  async startTriage(advisory: string) {
+    const text = typeof advisory === "string" ? advisory.trim() : "";
+    if (!text) throw new Error("Paste an advisory first.");
+    if (text.length > MAX_MESSAGE_CHARS) throw new Error(MESSAGE_TOO_LONG);
+
+    const caseId = crypto.randomUUID();
+    createCase(this.sql.bind(this), caseId, text);
+    // Shown next to the summary so the two can be compared. This only stores
+    // the message: it doesn't start a chat reply.
+    await this.postMessage(`triage-advisory-${caseId}`, "user", {
+      type: "text",
+      text
+    });
+    try {
+      await this.runWorkflow(
+        "TRIAGE_WORKFLOW",
+        { caseId, advisory: text },
+        { metadata: { caseId } }
+      );
+    } catch (error) {
+      await this.failCase(caseId);
+      throw error;
+    }
+    return caseId;
+  }
+
+  // The next two are RPC methods for TriageWorkflow (not callable by clients)
+  loadInventory() {
+    return listInventory(this.sql.bind(this));
+  }
+
+  saveTriage(caseId: string, assessment: Assessment) {
+    const findings =
+      assessment.status === "assessed" ? assessment.findings : [];
+    saveFindings(
+      this.sql.bind(this),
+      caseId,
+      findings.map((finding) => ({
+        ...finding,
+        reason: finding.unverified
+          ? `${finding.reason} (version ranges not verified)`
+          : finding.reason
+      }))
+    );
+  }
+
+  async onWorkflowProgress(
+    _workflowName: string,
+    _instanceId: string,
+    progress: unknown
+  ) {
+    const { step } = progress as { step?: string };
+    this.broadcast(JSON.stringify({ type: "triage-progress", step }));
+  }
+
+  async onWorkflowComplete(
+    _workflowName: string,
+    _instanceId: string,
+    result?: unknown
+  ) {
+    const { caseId, assessment } = result as {
+      caseId: string;
+      assessment: Assessment;
+    };
+    await this.postTriageMessage(caseId, summarize(assessment));
+  }
+
+  async onWorkflowError(
+    _workflowName: string,
+    instanceId: string,
+    error: string
+  ) {
+    console.error("Triage workflow failed:", error);
+    const caseId = String(
+      this.getWorkflow(instanceId)?.metadata?.caseId ?? instanceId
+    );
+    await this.failCase(caseId);
+  }
+
+  private async failCase(caseId: string) {
+    setCaseStatus(this.sql.bind(this), caseId, "failed");
+    await this.postTriageMessage(
+      caseId,
+      "**Triage failed, so this advisory was not assessed.** No conclusion can be drawn about any service. Please try again."
+    );
+  }
+
+  // The id comes from the case, so a repeated callback updates the same message
+  private async postTriageMessage(caseId: string, text: string) {
+    // A data part, which the chat model's replies can't contain, so only this
+    // code can produce a triage card
+    await this.postMessage(`triage-${caseId}`, "assistant", {
+      type: TRIAGE_PART,
+      data: { text }
+    });
+    this.broadcast(JSON.stringify({ type: "triage-done" }));
+  }
+
+  private async postMessage(
+    id: string,
+    role: "user" | "assistant",
+    part: UIMessage["parts"][number]
+  ) {
+    const message: UIMessage = { id, role, parts: [part] };
+    // Replace in place if it is already there
+    const exists = this.messages.some((m) => m.id === id);
+    await this.persistMessages(
+      exists
+        ? this.messages.map((m) => (m.id === id ? message : m))
+        : [...this.messages, message]
+    );
   }
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
@@ -65,14 +158,16 @@ export class TriageAgent extends AIChatAgent<Env> {
       return new Response(MESSAGE_TOO_LONG);
     }
 
+    const question = latest ? messageText(latest) : "";
+    const names = inventoryNames(this.sql.bind(this));
+    // Decided in code, so the model never gets to give a verdict
+    if (needsTriage(question, names)) return new Response(TRIAGE_REDIRECT);
+
     const workersai = createWorkersAI({
       binding: withDedupedStream(this.env.AI)
     });
 
-    const useInventory = isInventoryQuestion(
-      latest ? messageText(latest) : "",
-      inventoryNames(this.sql.bind(this))
-    );
+    const useInventory = isInventoryQuestion(question, names);
 
     const result = streamText({
       model: workersai("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {

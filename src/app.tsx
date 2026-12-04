@@ -3,6 +3,8 @@ import { useAgent } from "agents/react";
 import { useAgentChat } from "@cloudflare/ai-chat/react";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import type { TriageAgent } from "./server";
+import { TRIAGE_PART } from "./context";
+import { TriageCard } from "./triage-card";
 import { MAX_MESSAGE_CHARS, MESSAGE_TOO_LONG } from "./limits";
 import {
   Badge,
@@ -229,6 +231,8 @@ function Chat() {
   const [input, setInput] = useState("");
   const [showDebug, setShowDebug] = useState(false);
   const [inputError, setInputError] = useState("");
+  // The last finished triage step while a triage runs, otherwise null
+  const [triageStep, setTriageStep] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -239,7 +243,16 @@ function Chat() {
     onError: useCallback(
       (error: Event) => console.error("WebSocket error:", error),
       []
-    )
+    ),
+    onMessage: useCallback((event: MessageEvent) => {
+      try {
+        const data = JSON.parse(String(event.data));
+        if (data.type === "triage-progress") setTriageStep(data.step);
+        if (data.type === "triage-done") setTriageStep(null);
+      } catch {
+        // Not a JSON message
+      }
+    }, [])
   });
 
   const {
@@ -280,6 +293,27 @@ function Chat() {
     sendMessage({ role: "user", parts: [{ type: "text", text }] });
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   }, [input, isStreaming, sendMessage]);
+
+  const triage = useCallback(async () => {
+    const text = input.trim();
+    if (!text || triageStep !== null) return;
+    if (text.length > MAX_MESSAGE_CHARS) {
+      setInputError(MESSAGE_TOO_LONG);
+      return;
+    }
+    setInputError("");
+    setTriageStep("");
+    try {
+      await agent.stub.startTriage(text);
+      setInput("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+    } catch (error) {
+      setTriageStep(null);
+      setInputError(
+        `Could not start triage: ${error instanceof Error ? error.message : error}`
+      );
+    }
+  }, [agent, input, triageStep]);
 
   return (
     <div className="flex flex-col h-screen bg-kumo-elevated">
@@ -397,13 +431,18 @@ function Chat() {
                     );
                   }
 
+                  if (part.type === TRIAGE_PART) {
+                    const { data } = part as { data: { text: string } };
+                    return <TriageCard key={key} text={data.text} />;
+                  }
+
                   if (part.type === "text") {
                     if (!part.text) return null;
 
                     if (isUser) {
                       return (
                         <div key={key} className="flex justify-end">
-                          <div className="max-w-[85%] px-4 py-2.5 rounded-2xl rounded-br-md bg-kumo-contrast text-kumo-inverse leading-relaxed">
+                          <div className="max-w-[85%] px-4 py-2.5 rounded-2xl rounded-br-md bg-kumo-contrast text-kumo-inverse leading-relaxed whitespace-pre-wrap break-words">
                             {part.text}
                           </div>
                         </div>
@@ -451,6 +490,13 @@ function Chat() {
             </p>
           )}
 
+          {triageStep !== null && (
+            <output className="mb-2 block text-sm text-kumo-subtle">
+              Triage running
+              {triageStep ? `: finished "${triageStep}"` : "..."}
+            </output>
+          )}
+
           <div className="flex items-end gap-3 rounded-xl border border-kumo-line bg-kumo-base p-3 shadow-sm focus-within:ring-2 focus-within:ring-kumo-ring focus-within:border-transparent transition-shadow">
             <InputArea
               ref={textareaRef}
@@ -475,6 +521,20 @@ function Chat() {
               rows={1}
               className="flex-1 ring-0! focus:ring-0! shadow-none! bg-transparent! outline-none! resize-none max-h-40"
             />
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={triage}
+              disabled={
+                !input.trim() ||
+                !connected ||
+                isStreaming ||
+                triageStep !== null
+              }
+              className="mb-0.5"
+            >
+              Triage this advisory
+            </Button>
             {isStreaming ? (
               <Button
                 type="button"

@@ -55,6 +55,29 @@ function syncInventory(sql: Sql) {
   }
 }
 
+export function createCase(sql: Sql, id: string, advisory: string) {
+  sql`INSERT INTO cases(id, advisory, created_at, status)
+    VALUES (${id}, ${advisory}, ${new Date().toISOString()}, 'running')`;
+}
+
+export function setCaseStatus(sql: Sql, id: string, status: string) {
+  sql`UPDATE cases SET status = ${status} WHERE id = ${id}`;
+}
+
+// Replaces any earlier rows, so a retried workflow step doesn't duplicate them
+export function saveFindings(
+  sql: Sql,
+  caseId: string,
+  findings: { service: string; verdict: string; reason: string }[]
+) {
+  sql`DELETE FROM findings WHERE case_id = ${caseId}`;
+  for (const { service, verdict, reason } of findings) {
+    sql`INSERT INTO findings(case_id, service, verdict, reason)
+      VALUES (${caseId}, ${service}, ${verdict}, ${reason})`;
+  }
+  setCaseStatus(sql, caseId, "triaged");
+}
+
 export function inventoryNames(sql: Sql) {
   return sql<{ name: string }>`SELECT service AS name FROM inventory
     UNION SELECT package FROM inventory`.map((row) => row.name);

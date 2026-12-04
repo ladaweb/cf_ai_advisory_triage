@@ -33,7 +33,7 @@ export function assessExtraction(
     return {
       ...result,
       status: "could_not_assess",
-      reason: `The package name "${result.extraction.package}" could not be verified against the advisory text.`
+      reason: `The package name "${result.extraction.package}" could not be verified: it must be a valid package name that appears in the advisory text.`
     };
   }
 

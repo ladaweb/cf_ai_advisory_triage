@@ -241,4 +241,49 @@ describe("extractAdvisory", () => {
     const fields = await unverified({ ecosystem }, `${ADVISORY_BARE} ${hint}`);
     expect(fields).toContain("ecosystem");
   });
+
+  it.each([
+    ["npm", "JavaScript library"],
+    ["npm", "Lodash"],
+    ["npm", "lodash template"],
+    ["npm", "@scope"],
+    ["npm", ".hidden"],
+    ["npm", "lodash()"],
+    ["PyPI", "Python library"],
+    ["PyPI", "-requests"],
+    ["PyPI", "requests."],
+    ["PyPI", "@scope/name"]
+  ])("does not verify the invalid %s name %j", async (ecosystem, name) => {
+    // The name is in the text, so only its format is wrong
+    const fields = await unverified(
+      { ecosystem, package: name },
+      `${ADVISORY} Affects ${name} here`
+    );
+    expect(fields).toContain("package");
+  });
+
+  it.each([
+    ["npm", "lodash"],
+    ["npm", "@babel/core"],
+    ["npm", "socket.io"],
+    ["npm", "lodash_es-2"],
+    ["PyPI", "Django"],
+    ["PyPI", "zope.interface"],
+    ["PyPI", "python_dateutil"]
+  ])("verifies the valid %s name %j", async (ecosystem, name) => {
+    const fields = await unverified(
+      { ecosystem, package: name },
+      `${ADVISORY} Affects ${name} here`
+    );
+    expect(fields).not.toContain("package");
+  });
+
+  it.each(["a JavaScript library", "for TypeScript users", "a Node.js module"])(
+    "accepts %j as an npm hint",
+    async (hint) => {
+      expect(await unverified({}, `${ADVISORY_BARE} ${hint}`)).not.toContain(
+        "ecosystem"
+      );
+    }
+  );
 });

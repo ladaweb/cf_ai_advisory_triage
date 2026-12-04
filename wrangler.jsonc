@@ -25,6 +25,13 @@
       }
     ]
   },
+  "workflows": [
+    {
+      "name": "triage-workflow",
+      "binding": "TRIAGE_WORKFLOW",
+      "class_name": "TriageWorkflow"
+    }
+  ],
   "migrations": [
     {
       "new_sqlite_classes": ["TriageAgent"],
