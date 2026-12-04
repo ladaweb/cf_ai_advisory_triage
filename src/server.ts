@@ -1,51 +1,56 @@
 import { createWorkersAI } from "workers-ai-provider";
-import { callable, routeAgentRequest } from "agents";
+import { routeAgentRequest } from "agents";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
+import { streamText, type ModelMessage, type UIMessage } from "ai";
 import {
-  convertToModelMessages,
-  pruneMessages,
-  stepCountIs,
-  streamText
-} from "ai";
+  MAX_CONTEXT_CHARS,
+  MAX_CONTEXT_MESSAGES,
+  MAX_MESSAGE_CHARS,
+  MESSAGE_TOO_LONG
+} from "./limits";
+import { withDedupedStream } from "./dedupe-stream";
+
+function messageText(message: UIMessage) {
+  return message.parts
+    .map((part) => (part.type === "text" ? part.text : ""))
+    .join("");
+}
+
+// Text only, newest first until a limit is reached. Oversized user messages stay
+// in the chat history but are never sent to the model.
+function recentMessages(messages: UIMessage[]): ModelMessage[] {
+  const recent: { role: "user" | "assistant"; content: string }[] = [];
+  let total = 0;
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const { role } = messages[i];
+    const content = messageText(messages[i]);
+    if (role === "system" || !content) continue;
+    if (role === "user" && content.length > MAX_MESSAGE_CHARS) continue;
+    total += content.length;
+    if (recent.length > 0 && total > MAX_CONTEXT_CHARS) break;
+    recent.unshift({ role, content });
+    if (recent.length === MAX_CONTEXT_MESSAGES) break;
+  }
+
+  return recent;
+}
 
 export class TriageAgent extends AIChatAgent<Env> {
   maxPersistedMessages = 100;
   chatRecovery = true;
-  // Wait for MCP connections to be re-established after hibernation before
-  // processing a message, so MCP tools aren't intermittently missing.
-  waitForMcpConnections = true;
-
-  onStart() {
-    // Configure OAuth popup behavior for MCP servers that require authentication
-    this.mcp.configureOAuthCallback({
-      customHandler: (result) => {
-        if (result.authSuccess) {
-          return new Response("<script>window.close();</script>", {
-            headers: { "content-type": "text/html" },
-            status: 200
-          });
-        }
-        return new Response(
-          `Authentication Failed: ${result.authError || "Unknown error"}`,
-          { headers: { "content-type": "text/plain" }, status: 400 }
-        );
-      }
-    });
-  }
-
-  @callable()
-  async addServer(name: string, url: string) {
-    return await this.addMcpServer(name, url);
-  }
-
-  @callable()
-  async removeServer(serverId: string) {
-    await this.removeMcpServer(serverId);
-  }
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
-    const mcpTools = this.mcp.getAITools();
-    const workersai = createWorkersAI({ binding: this.env.AI });
+    const latest = [...this.messages]
+      .reverse()
+      .find((message) => message.role === "user");
+    if (latest && messageText(latest).length > MAX_MESSAGE_CHARS) {
+      return new Response(MESSAGE_TOO_LONG);
+    }
+
+    const workersai = createWorkersAI({
+      binding: withDedupedStream(this.env.AI)
+    });
 
     const result = streamText({
       model: workersai("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
@@ -53,15 +58,8 @@ export class TriageAgent extends AIChatAgent<Env> {
       }),
       system:
         "You help an engineer triage security advisories. Be precise and say when you don't know.",
-      // Prune old tool calls and reasoning to save tokens on long conversations
-      messages: pruneMessages({
-        messages: await convertToModelMessages(this.messages),
-        toolCalls: "before-last-2-messages",
-        reasoning: "before-last-message"
-      }),
-      // MCP tools from connected servers
-      tools: mcpTools,
-      stopWhen: stepCountIs(20),
+      messages: recentMessages(this.messages),
+      maxOutputTokens: 1024,
       abortSignal: options?.abortSignal
     });
 

@@ -26,6 +26,9 @@ AI-assisted coding was used to build this project with Claude Code. Below are th
 
 **Result / my review:**
 - Kept the rename, model switch, tool removal and system prompt. It edited the v1 migration in place, which is fine because nothing was deployed yet. It flagged the MCP panel, image upload and the 24K context window; I decided to remove MCP and image upload (users shouldn't be able to plug untrusted tools into a security app, and Llama 3.3 doesn't take images) and to cap message history and length (follow-up prompt below).
+- Follow-up: it removed MCP (including the OAuth route) and image handling, capped context to the last 10 messages and 12,000 characters per message, and added a 40,000-character history cap on its own; I kept that because ten maximum-size messages would overflow 24K tokens. I also had it raise the output limit to 1024 tokens so triage replies aren't cut off, and add .gitattributes for consistent line endings.
+- Bug found in testing: every streamed chunk appeared twice and survived a refresh, so it was being saved doubled. Root cause: Llama 3.3's stream events carry each token in two fields, and workers-ai-provider (3.3.1, still present in 4.0.1) emits both. Fixed with a narrow wrapper (src/dedupe-stream.ts) that drops the duplicate field only when the real one is present, plus a regression test. Remove it if a future provider version fixes the bug.
+
 ---
 
 ## 2. Inventory, cases, findings in Durable Object SQLite
@@ -144,4 +147,41 @@ Then create .claude/settings.json (merge if it exists) with:
 Finally, append this heading to the end of PROMPTS.md:
 ## Full prompt log (recorded automatically by a Claude Code hook)
 Don't change anything else.
+~~~~
+
+### 2026-12-04 01:15 UTC
+
+~~~~
+This is a Cloudflare agents-starter project I'm turning into a security-advisory triage agent. Read AGENTS.md first.
+In a previous session I already renamed the agent to TriageAgent, switched to @cf/meta/llama-3.3-70b-instruct-fp8-fast,
+removed the demo tools, and set the title to "Advisory Triage". Now:
+- Remove the MCP server support (the server methods and the UI panel). This app shouldn't let users connect arbitrary tools to the model.
+- Remove the image upload UI and any image handling.
+- Keep the existing v1 migration and keep `migrations` rather than `exports`.
+- Context window: Llama 3.3 here has 24K tokens. Keep only the most recent messages (for example the last 10),
+  and reject a single message longer than about 12,000 characters with a friendly error.
+- Update package.json name and description, the meta description, and the "AI Chat" badge to match "Advisory Triage". Leave README.md for later.
+- Run the formatter so `oxfmt --check` passes.
+Then run type-check, lint and build and tell me the results.
+~~~~
+
+### 2026-12-04 01:21 UTC
+
+~~~~
+Good. Keep the 40,000-character history cap and the approval UI. Two more:
+- Set maxOutputTokens to 1024 in streamText so triage replies aren't cut off.
+- Add a .gitattributes with "* text=auto eol=lf".
+Then re-run the format check, tsc, lint and build.
+~~~~
+
+### 2026-12-04 01:26 UTC
+
+~~~~
+Bug: when I chat in the browser, every streamed chunk of the reply appears twice, interleaved, e.g. "HelloHello. I'm. I'm here to help here to help you you".
+After refreshing the page it is STILL doubled, so the duplicated text is being persisted, not just rendered twice.
+Find the root cause before changing anything. Check:
+- whether the original starter (the first commit) has the same bug, to see if our edits caused it;
+- whether onChatMessage's stream is consumed or merged twice (for example chatRecovery = true or stream resumption replaying chunks, sessionAffinity, or the response being written to stored messages twice);
+- whether the Workers AI provider (workers-ai-provider with Llama 3.3) emits each text delta twice; log the raw stream deltas on the server to confirm.
+Explain the cause, then make the smallest fix, and tell me how to verify it.
 ~~~~

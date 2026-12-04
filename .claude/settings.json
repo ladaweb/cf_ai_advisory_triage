@@ -1,1 +1,11 @@
-{ "hooks": { "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "node .claude/log-prompt.mjs" } ] } ] } }
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node .claude/log-prompt.mjs" }
+        ]
+      }
+    ]
+  }
+}
