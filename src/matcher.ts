@@ -35,7 +35,7 @@ function findEcosystem(ecosystem: string) {
   return Object.hasOwn(ECOSYSTEMS, key) ? ECOSYSTEMS[key] : undefined;
 }
 
-function normalizeName(name: string, ecosystem: "npm" | "PyPI") {
+export function normalizeName(name: string, ecosystem: "npm" | "PyPI") {
   const lower = name.toLowerCase();
   // PEP 503: PyPI treats runs of "-", "_" and "." as the same separator
   return ecosystem === "PyPI" ? lower.replace(/[-_.]+/g, "-") : lower;
@@ -70,6 +70,14 @@ function pypiRange(range: string) {
 function npmRange(range: string) {
   // An empty string is a valid semver range meaning "everything"
   return range.trim() === "" ? undefined : range;
+}
+
+// The semver form of an advisory range, or undefined if it can't be used
+export function normalizeRange(range: string, ecosystem: "npm" | "PyPI") {
+  const converted = ecosystem === "PyPI" ? pypiRange(range) : npmRange(range);
+  return converted !== undefined && semver.validRange(converted) !== null
+    ? converted
+    : undefined;
 }
 
 // Why the row's version can't be compared, if it can't
@@ -109,12 +117,9 @@ export function matchAdvisory(
   const isPyPI = ecosystem === "PyPI";
 
   // `text` is what the advisory wrote, `range` what semver compares against
-  const toRange = isPyPI ? pypiRange : npmRange;
   const ranges = advisory.affectedRanges.flatMap((text) => {
-    const range = toRange(text);
-    return range !== undefined && semver.validRange(range) !== null
-      ? [{ text, range }]
-      : [];
+    const range = normalizeRange(text, ecosystem);
+    return range === undefined ? [] : [{ text, range }];
   });
   const allUsable =
     ranges.length > 0 && ranges.length === advisory.affectedRanges.length;
