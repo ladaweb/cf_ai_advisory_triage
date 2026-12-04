@@ -1,0 +1,6 @@
+// Only the AI binding, for scripts/run-evals.ts
+{
+  "name": "triage-evals",
+  "compatibility_date": "2026-06-11",
+  "ai": { "binding": "AI", "remote": true }
+}

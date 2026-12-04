@@ -2,5 +2,5 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "trailingComma": "none",
   "printWidth": 80,
-  "ignorePatterns": ["PROMPTS.md"]
+  "ignorePatterns": ["PROMPTS.md", "evals/RESULTS.md"]
 }

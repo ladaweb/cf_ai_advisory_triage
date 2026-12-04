@@ -1,0 +1,35 @@
+{
+  "source": "https://api.osv.dev/v1/vulns/GHSA-vh95-rmgr-6w4m",
+  "retrieved": "2026-12-04",
+  "osv": {
+    "id": "GHSA-vh95-rmgr-6w4m",
+    "aliases": ["CVE-2020-7598"],
+    "summary": "Prototype Pollution in minimist",
+    "details": "Affected versions of `minimist` are vulnerable to prototype pollution. Arguments are not properly sanitized, allowing an attacker to modify the prototype of `Object`, causing the addition or modification of an existing property that will exist on all objects.  \nParsing the argument `--__proto__.y=Polluted` adds a `y` property with value `Polluted` to all objects. The argument `--__proto__=Polluted` raises and uncaught error and crashes the application.  \nThis is exploitable if attackers have control over the arguments being passed to `minimist`.\n\n\n## Recommendation\n\nUpgrade to versions 0.2.1, 1.2.3 or later.",
+    "ecosystem": "npm",
+    "package": "minimist",
+    "ranges": [
+      [
+        {
+          "introduced": "0"
+        },
+        {
+          "fixed": "0.2.1"
+        }
+      ],
+      [
+        {
+          "introduced": "1.0.0"
+        },
+        {
+          "fixed": "1.2.3"
+        }
+      ]
+    ]
+  },
+  "expected": {
+    "status": "no_matching_services",
+    "findings": {},
+    "why": "minimist is not in the inventory"
+  }
+}

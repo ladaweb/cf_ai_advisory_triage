@@ -1,0 +1,29 @@
+{
+  "source": "https://api.osv.dev/v1/vulns/GHSA-8q59-q68h-6hv4",
+  "retrieved": "2026-12-04",
+  "osv": {
+    "id": "GHSA-8q59-q68h-6hv4",
+    "aliases": ["CVE-2020-14343", "PYSEC-2021-142"],
+    "summary": "Improper Input Validation in PyYAML",
+    "details": "A vulnerability was discovered in the PyYAML library in versions before 5.4, where it is susceptible to arbitrary code execution when it processes untrusted YAML files through the full_load method or with the FullLoader loader. Applications that use the library to process untrusted input may be vulnerable to this flaw. This flaw allows an attacker to execute arbitrary code on the system by abusing the python/object/new constructor. This flaw is due to an incomplete fix for CVE-2020-1747.",
+    "ecosystem": "PyPI",
+    "package": "pyyaml",
+    "ranges": [
+      [
+        {
+          "introduced": "0"
+        },
+        {
+          "fixed": "5.4"
+        }
+      ]
+    ]
+  },
+  "expected": {
+    "status": "assessed",
+    "findings": {
+      "report-worker": "not_affected"
+    },
+    "why": "OSV does not list 6.0.1; the fix is 5.4"
+  }
+}
