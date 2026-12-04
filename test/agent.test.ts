@@ -2,6 +2,9 @@
 // base classes, with a real in-memory SQLite database.
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FindingsPanel } from "../src/findings-panel";
 import { TriageAgent } from "../src/server";
 import { TriageWorkflow } from "../src/workflow";
 import { MAX_MESSAGE_CHARS } from "../src/limits";
@@ -135,8 +138,12 @@ describe("startTriage", () => {
     expect(caseRows(agent)).toEqual([]);
   });
 
-  it("and markRemediated are the only methods clients can call", () => {
-    expect(callableMethods).toEqual(["startTriage", "markRemediated"]);
+  it("shares client access only with getCases and markRemediated", () => {
+    expect(callableMethods).toEqual([
+      "startTriage",
+      "getCases",
+      "markRemediated"
+    ]);
   });
 });
 
@@ -296,5 +303,193 @@ describe("instanceName", () => {
     expect(instanceName(first)).toBe(name);
     expect(instanceName(browser())).not.toBe(name);
     expect(name).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("findings panel data", () => {
+  const extraction = {
+    ecosystem: "npm" as const,
+    package: "lodash",
+    affectedRanges: ["<4.17.21"]
+  };
+
+  it("loads findings with package, version, reason and remediation", async () => {
+    const { agent, caseId } = await triagedAgent();
+    const { remediatedAt } = await agent.markRemediated(
+      caseId,
+      "checkout-api",
+      "upgraded"
+    );
+    // Clearing the chat must not matter
+    agent.messages = [];
+
+    const [loaded] = await agent.getCases();
+    expect(loaded).toMatchObject({
+      id: caseId,
+      status: "triaged",
+      details: { package: "lodash", outcome: "assessed", message: null }
+    });
+    expect(loaded.findings).toEqual([
+      {
+        service: "auth-service",
+        package: "lodash",
+        version: null,
+        verdict: "not_affected",
+        reason: "r",
+        note: null,
+        remediatedAt: null
+      },
+      {
+        service: "checkout-api",
+        package: "lodash",
+        version: "4.17.20",
+        verdict: "remediated",
+        reason: "r",
+        note: "upgraded",
+        remediatedAt
+      }
+    ]);
+  });
+
+  it("lists the latest case first, whatever its outcome", async () => {
+    const { agent, caseId: first } = await triagedAgent();
+    const unassessed = await agent.startTriage(ADVISORY);
+    agent.saveTriage(unassessed, {
+      status: "could_not_assess",
+      reason: "Bad package name.",
+      extraction,
+      unverifiedFields: ["package"]
+    });
+    const running = await agent.startTriage(ADVISORY);
+
+    const cases = await agent.getCases();
+    expect(cases.map(({ id }) => id)).toEqual([running, unassessed, first]);
+    expect(cases[0]).toMatchObject({
+      status: "running",
+      details: null,
+      findings: [],
+      excerpt: ADVISORY
+    });
+    expect(cases[1].details).toMatchObject({
+      outcome: "could_not_assess",
+      message: "Bad package name.",
+      unverifiedFields: ["package"]
+    });
+  });
+
+  it("keeps the version seen at triage time", async () => {
+    const { agent } = await triagedAgent();
+    agent.db.exec("UPDATE inventory SET version = '9.9.9'");
+    const finding = (await agent.getCases())[0].findings[1];
+    expect(finding.version).toBe("4.17.20");
+  });
+
+  it("only remediates the rows of a service that need it", async () => {
+    const agent = startAgent();
+    const caseId = await agent.startTriage(ADVISORY);
+    agent.saveTriage(caseId, {
+      status: "assessed",
+      extraction,
+      unverifiedFields: [],
+      findings: (["affected", "not_affected"] as const).map((verdict) => ({
+        service: "checkout-api",
+        verdict,
+        reason: verdict,
+        unverified: false
+      }))
+    });
+    await agent.markRemediated(caseId, "checkout-api", "n");
+    expect(
+      (await agent.getCases())[0].findings.map((f) => [f.verdict, f.note])
+    ).toEqual([
+      ["remediated", "n"],
+      ["not_affected", null]
+    ]);
+  });
+
+  it("is empty for another instance", async () => {
+    await triagedAgent();
+    expect(await startAgent().getCases()).toEqual([]);
+  });
+
+  it("renders labels, colors and buttons", async () => {
+    const { agent, caseId } = await triagedAgent();
+    const render = async () =>
+      renderToStaticMarkup(
+        createElement(FindingsPanel, {
+          cases: await agent.getCases(),
+          selectedId: null,
+          onSelect: () => {},
+          onApprove: async () => {}
+        })
+      );
+
+    const before = await render();
+    expect(before).toContain("bg-red-600");
+    expect(before).toContain("bg-gray-400");
+    expect(before.match(/>Approve</g)).toHaveLength(1);
+
+    await agent.markRemediated(caseId, "checkout-api", "upgraded");
+    const after = await render();
+    expect(after).toContain("marked remediated by reviewer (not re-verified)");
+    expect(after).toContain("bg-green-600");
+    expect(after).toContain("upgraded");
+    expect(after).not.toContain(">Approve<");
+  });
+
+  it("switches to an earlier case, and shows unknown in amber", async () => {
+    const { agent, caseId: earlier } = await triagedAgent();
+    const latest = await agent.startTriage(ADVISORY);
+    agent.saveTriage(latest, {
+      status: "assessed",
+      extraction,
+      unverifiedFields: [],
+      findings: [
+        {
+          service: "billing",
+          verdict: "unknown",
+          reason: "version is empty",
+          unverified: false
+        }
+      ]
+    });
+    const cases = await agent.getCases();
+    const render = (selectedId: string | null) =>
+      renderToStaticMarkup(
+        createElement(FindingsPanel, {
+          cases,
+          selectedId,
+          onSelect: () => {},
+          onApprove: async () => {}
+        })
+      );
+
+    expect(render(null)).toContain("billing");
+    expect(render(null)).toContain("bg-amber-400");
+    expect(render(null)).not.toContain("checkout-api");
+    expect(render(earlier)).toContain("checkout-api");
+    expect(render(earlier)).not.toContain("billing");
+  });
+
+  it("never shows a case without findings as an all clear", async () => {
+    const agent = startAgent();
+    const caseId = await agent.startTriage(ADVISORY);
+    agent.saveTriage(caseId, {
+      status: "no_matching_services",
+      note: "The inventory may be incomplete.",
+      extraction,
+      unverifiedFields: []
+    });
+    const html = renderToStaticMarkup(
+      createElement(FindingsPanel, {
+        cases: await agent.getCases(),
+        selectedId: null,
+        onSelect: () => {},
+        onApprove: async () => {}
+      })
+    );
+    expect(html).toContain("No matching services.");
+    expect(html).toContain("The inventory may be incomplete.");
+    expect(html).toContain("not covered");
   });
 });

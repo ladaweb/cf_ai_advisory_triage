@@ -7,6 +7,8 @@ import {
   createCase,
   getCaseStatus,
   listFindings,
+  loadCases,
+  saveCaseDetails,
   recordRemediation,
   initDatabase,
   inventoryNames,
@@ -15,6 +17,7 @@ import {
   setCaseStatus
 } from "./db";
 import { summarize } from "./summary";
+import { normalizeName } from "./matcher";
 import { needsTriage, TRIAGE_REDIRECT } from "./advisory-intent";
 import { canRemediate, MAX_NOTE_CHARS, type CardFinding } from "./remediation";
 import {
@@ -48,6 +51,7 @@ export class TriageAgent extends AIChatAgent<Env> {
 
     const caseId = crypto.randomUUID();
     createCase(this.sql.bind(this), caseId, text);
+    this.casesChanged();
     // Shown next to the summary so the two can be compared. This only stores
     // the message: it doesn't start a chat reply.
     await this.postMessage(`triage-advisory-${caseId}`, "user", {
@@ -65,6 +69,12 @@ export class TriageAgent extends AIChatAgent<Env> {
       throw error;
     }
     return caseId;
+  }
+
+  // Read-only, for the findings panel
+  @callable()
+  async getCases() {
+    return loadCases(this.sql.bind(this));
   }
 
   // Only the Approve button calls this: it is not a model tool. The case and
@@ -94,6 +104,7 @@ export class TriageAgent extends AIChatAgent<Env> {
     const remediatedAt = new Date().toISOString();
     recordRemediation(sql, caseId, service, note, remediatedAt);
     await this.refreshCard(caseId);
+    this.casesChanged();
     return { remediatedAt };
   }
 
@@ -103,6 +114,7 @@ export class TriageAgent extends AIChatAgent<Env> {
   }
 
   saveTriage(caseId: string, assessment: Assessment) {
+    this.saveDetails(caseId, assessment);
     const findings =
       assessment.status === "assessed" ? assessment.findings : [];
     saveFindings(
@@ -115,6 +127,38 @@ export class TriageAgent extends AIChatAgent<Env> {
           : finding.reason
       }))
     );
+  }
+
+  private saveDetails(caseId: string, assessment: Assessment) {
+    const sql = this.sql.bind(this);
+    const { extraction, unverifiedFields, status } = assessment;
+    const name = (value: string) => normalizeName(value, extraction.ecosystem);
+    const versions: Record<string, string> = {};
+    for (const row of listInventory(sql)) {
+      if (name(row.package) !== name(extraction.package)) continue;
+      const version = row.version || "(version unknown)";
+      versions[row.service] = versions[row.service]
+        ? `${versions[row.service]}, ${version}`
+        : version;
+    }
+    saveCaseDetails(sql, caseId, {
+      package: extraction.package,
+      ecosystem: extraction.ecosystem,
+      affectedRanges: extraction.affectedRanges,
+      unverifiedFields,
+      outcome: status,
+      message:
+        assessment.status === "could_not_assess"
+          ? assessment.reason
+          : assessment.status === "no_matching_services"
+            ? assessment.note
+            : null,
+      versions
+    });
+  }
+
+  private casesChanged() {
+    this.broadcast(JSON.stringify({ type: "cases-changed" }));
   }
 
   async onWorkflowProgress(
@@ -172,6 +216,7 @@ export class TriageAgent extends AIChatAgent<Env> {
       data: { text, caseId, findings: this.cardFindings(caseId) }
     });
     this.broadcast(JSON.stringify({ type: "triage-done" }));
+    this.casesChanged();
   }
 
   // Verdicts shown on the card always come from the database

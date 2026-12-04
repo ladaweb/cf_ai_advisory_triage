@@ -1,4 +1,5 @@
 import type { Agent } from "agents";
+import type { CaseDetails, CaseView } from "./cases";
 
 type Sql = Agent<Env>["sql"];
 
@@ -32,6 +33,8 @@ export function initDatabase(sql: Sql) {
   sql`CREATE TABLE IF NOT EXISTS findings(case_id TEXT, service TEXT, verdict TEXT, reason TEXT)`;
 
   sql`CREATE TABLE IF NOT EXISTS remediations(case_id TEXT, service TEXT, note TEXT, remediated_at TEXT)`;
+
+  sql`CREATE TABLE IF NOT EXISTS case_details(case_id TEXT PRIMARY KEY, details TEXT)`;
 
   const [{ count }] = sql<{
     count: number;
@@ -105,10 +108,64 @@ export function recordRemediation(
   note: string,
   at: string
 ) {
+  // A service can have other rows (another version) that need no remediation
   sql`UPDATE findings SET verdict = 'remediated'
-    WHERE case_id = ${caseId} AND service = ${service}`;
+    WHERE case_id = ${caseId} AND service = ${service}
+      AND verdict IN ('affected', 'unknown')`;
   sql`INSERT INTO remediations(case_id, service, note, remediated_at)
     VALUES (${caseId}, ${service}, ${note}, ${at})`;
+}
+
+export function saveCaseDetails(
+  sql: Sql,
+  caseId: string,
+  details: CaseDetails
+) {
+  // The first save wins, as for findings
+  sql`INSERT OR IGNORE INTO case_details(case_id, details)
+    VALUES (${caseId}, ${JSON.stringify(details)})`;
+}
+
+// Every case with its findings, latest first, for the findings panel
+export function loadCases(sql: Sql): CaseView[] {
+  const cases = sql<{
+    id: string;
+    createdAt: string;
+    status: string;
+    excerpt: string;
+    details: string | null;
+  }>`SELECT c.id, c.created_at AS createdAt, c.status,
+      substr(c.advisory, 1, 60) AS excerpt, d.details
+    FROM cases c LEFT JOIN case_details d ON d.case_id = c.id
+    ORDER BY c.created_at DESC, c.rowid DESC`;
+
+  return cases.map((row) => {
+    const details: CaseDetails | null = row.details
+      ? JSON.parse(row.details)
+      : null;
+    const findings = sql<{
+      service: string;
+      verdict: string;
+      reason: string;
+      note: string | null;
+      remediatedAt: string | null;
+    }>`SELECT f.service, f.verdict, f.reason, r.note,
+        r.remediated_at AS remediatedAt
+      FROM findings f LEFT JOIN remediations r
+        ON r.case_id = f.case_id AND r.service = f.service
+        AND f.verdict = 'remediated'
+      WHERE f.case_id = ${row.id} ORDER BY f.service, f.rowid`;
+
+    return {
+      ...row,
+      details,
+      findings: findings.map((finding) => ({
+        ...finding,
+        package: details?.package ?? null,
+        version: details?.versions[finding.service] ?? null
+      }))
+    };
+  });
 }
 
 export function inventoryNames(sql: Sql) {

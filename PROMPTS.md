@@ -507,3 +507,54 @@ Then add human approval for remediation without model tool calls:
 Add tests for approve, reject and an invalid caseId, update the callable-methods test, and note the prompt-injection limitation for the README later.
 Then run all tests, the format check, tsc, lint and build.
 ~~~~
+
+### 2026-12-04 05:29 UTC
+
+~~~~
+Add a findings panel next to the chat that reads cases and findings from the agent's database (not from chat history), so Clear doesn't remove them.
+Show the latest case first: service, package, version, verdict, reason, with the Approve/Reject buttons from step 6 for affected and unknown findings.
+Color verdicts (affected red, unknown amber, not affected gray, remediated green). Label remediated findings "marked remediated by reviewer (not re-verified)" and show the note and time.
+Allow switching to earlier cases. Use the starter's existing UI components; no new libraries.
+Add tests for the data the panel loads, then run all tests, the format check, tsc, lint and build.
+~~~~
+
+### 2026-12-04 05:35 UTC
+
+~~~~
+cd C:\Users\ladad\projects\cf-ai-advisory-triage
+claude --dangerously-skip-permissions
+~~~~
+
+### 2026-12-04 05:35 UTC
+
+~~~~
+Users\ladad\projects\cf-ai-advisory-triage> cd C:\Users\ladad\projects\cf-ai-advisory-triage
+PS C:\Users\ladad\projects\cf-ai-advisory-triage> claude --dangerously-skip-permissions
+claude : The term 'claude' is not recognized as the name of a 
+cmdlet, function, script file, or operable program. Check the
+spelling of the name, or if a path was included, verify that the      
+path is correct and try again.
+At line:1 char:1
++ claude --dangerously-skip-permissions
++ ~~~~~~
+    + CategoryInfo          : ObjectNotFound: (claude:String) [], Co  
+   mmandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+
+PS C:\Users\ladad\projects\cf-ai-advisory-triage>
+~~~~
+
+### 2026-12-04 05:36 UTC
+
+~~~~
+Work through the remaining steps autonomously, committing and pushing after each step. Stay inside this project folder. Don't delete anything outside it, don't print or commit secrets, and don't submit any job application.
+
+STEP 7 - Finish and commit the findings panel: there is uncommitted work for a findings panel that reads cases and findings from the agent's database (not chat history), with Approve/Reject for affected and unknown findings, colored verdicts, remediated findings labeled "marked remediated by reviewer (not re-verified)" with note and time, and switching to earlier cases. Check it against that description, finish anything missing, make sure tests cover the data it loads, run all tests, the format check, tsc, lint and build, then commit: "Add findings panel" (include any uncommitted earlier work in this commit if present).
+
+STEP 8 - Evals: pick 5-6 real advisories from the OSV API (api.osv.dev) for packages already in the inventory (npm and PyPI). Use each advisory's real summary/details text and its exact affected ranges from OSV. Never write ranges from memory. Make sure the set covers affected, not affected, unknown and no_matching_services. Save them in evals/ with the expected results, and write scripts/run-evals.ts plus an "evals" npm script that runs real extraction and triage and prints extraction accuracy (package and ranges), verdict accuracy, and correct "unknown" count. Do NOT change prompts or code to make evals pass. Report misses honestly. Save the output to evals/RESULTS.md. Commit: "Add eval set and runner".
+
+STEP 9 - Deploy and docs: run all checks, then `npm run deploy`. Verify the live site at https://cf-ai-advisory-triage.ladadulina.workers.dev loads and that a triage works there (use a test script). Then rewrite README.md: live URL at the top; one-paragraph summary; a table mapping the four required parts (LLM, workflow/coordination, chat input, memory/state) to files; a Mermaid diagram; design decisions (LLM only extracts and code decides; unknown is never "not affected"; source verification of package and version numbers; triage and approval are UI actions, not model tool calls, because Llama 3.3 tool calling was unreliable; a deterministic chat guard; per-visitor instances); known issues (the workers-ai-provider doubled-stream bug and the fix; limits from NOTES.md, including prompt injection, no authentication, detection limits, and "remediated" not being re-verified); how to run locally and deploy; the eval results from evals/RESULTS.md; next steps. Merge NOTES.md into the README and delete NOTES.md.
+In PROMPTS.md, don't write my review notes. Leave the "Result / my review" lines for me, and don't touch the automatic log. Commit: "README, deploy, docs".
+
+RULES: keep every existing safety rule and test. If a step fails twice, stop that step, leave it uncommitted, and describe the problem instead of forcing it. At the end, write a short report: what's done, the live URL, the eval numbers, final test count, anything that failed, and what I should click-test in the browser.
+~~~~
