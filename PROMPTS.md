@@ -448,3 +448,16 @@ Fixes from the eval report. Read README.md and evals/RESULTS.md first.
 6. Commit "Resolve npm .js aliases, rerun evals, CI runs tests" and push. Include PROMPTS.md as it is; don't edit it.
 At the end, report: the before and after eval numbers, the test count, whether check-live passed, and anything that failed.
 ~~~~
+
+### 2026-12-04 19:04 UTC
+
+~~~~
+Fix the range-validation gap you reported, then rerun evals.
+1. A range is usable only if, after normalization, it has at least one comparator (<, <=, >, >=, =) followed by a valid version. Any range that the semver library reads as matching every version ("+4.19.2", "*", "x", an empty string, or anything else that parses to match-all) is unusable, so that advisory's result is "unknown" with the reason "a version range could not be interpreted". Apply this in the same validation the extractor and matcher already share. Add tests, including "+4.19.2".
+2. Rerun `npm run evals`. In evals/RESULTS.md and the README, show three columns: original, after the alias fix, and after the range fix. Say plainly that express passed after the alias fix only because of this bug, and report whatever express gets now, even if it's a miss.
+3. In the GitHub Actions workflows, update actions/checkout and actions/setup-node to their current major versions so the Node 20 deprecation warning goes away.
+4. Remove the "+4.19.2" item from the README's known issues, since it's fixed now, and keep everything else.
+5. Run all tests, the format check, tsc, lint and build. Then `npm run deploy` and scripts/check-live.mjs. Don't edit PROMPTS.md, but include it in the commit.
+6. Commit "Reject match-all version ranges, rerun evals" and push, then watch CI.
+Report the three-column eval table, the test count, check-live and CI results, and anything that failed.
+~~~~

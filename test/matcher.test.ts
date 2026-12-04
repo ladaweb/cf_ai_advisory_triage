@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InventoryRow } from "../src/db";
-import { matchAdvisory, type Advisory } from "../src/matcher";
+import { matchAdvisory, normalizeRange, type Advisory } from "../src/matcher";
 
 const NOW = new Date("2026-06-30T00:00:00Z");
 const daysAgo = (days: number) =>
@@ -336,4 +336,57 @@ describe("matchAdvisory", () => {
   ])("keeps full semver for the npm range %j", (range) => {
     expect(match({}, { affectedRanges: [range] }).verdict).toBe("affected");
   });
+});
+
+describe("ranges that say nothing about versions", () => {
+  const REASON = /a version range could not be interpreted/;
+  const matchAll = [
+    "+4.19.2",
+    "*",
+    "x",
+    "",
+    ">=0",
+    ">=0.0.0",
+    ">=0.0.0-0",
+    ">=*",
+    "<1.0.0 || *",
+    "<1.0.0 || >=0.0.0"
+  ];
+
+  it.each(matchAll)("does not use the match-all range %j", (range) => {
+    expect(normalizeRange(range, "npm")).toBeUndefined();
+    const result = match({}, { affectedRanges: [range] });
+    expect(result.verdict).toBe("unknown");
+    expect(result.reason).toMatch(REASON);
+  });
+
+  // Even though another range covers the version
+  it.each(matchAll)("reports unknown for the advisory with %j", (range) => {
+    const result = match({}, { affectedRanges: [range, "<5.0.0"] });
+    expect(result.verdict).toBe("unknown");
+    expect(result.reason).toMatch(REASON);
+  });
+
+  it.each(["+4.19.2", ">=0"])("applies to the PyPI range %j", (range) => {
+    expect(normalizeRange(range, "PyPI")).toBeUndefined();
+    const result = match(
+      { ecosystem: "PyPI" },
+      { ecosystem: "PyPI", affectedRanges: [range, "<5.0.0"] }
+    );
+    expect(result.verdict).toBe("unknown");
+  });
+
+  // semver reads "<x" as matching nothing, which would clear every service
+  it("does not clear a service with a range that matches nothing", () => {
+    const result = match({}, { affectedRanges: ["<x"] });
+    expect(result.verdict).toBe("unknown");
+    expect(result.reason).toMatch(REASON);
+  });
+
+  it.each(["<4.17.21", "4.17.20", "=4.17.20", ">=0.0.1", "^4.17.0"])(
+    "still uses the range %j",
+    (range) => {
+      expect(normalizeRange(range, "npm")).toBe(range);
+    }
+  );
 });

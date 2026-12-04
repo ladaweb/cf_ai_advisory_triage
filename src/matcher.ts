@@ -72,10 +72,26 @@ function npmRange(range: string) {
   return range.trim() === "" ? undefined : range;
 }
 
+// Whether semver reads the text as a range that doesn't depend on any version:
+// match-all ("+4.19.2" is only build metadata, so it means "*") or match-none
+// ("<x"). Such a range says nothing, so it must not decide a verdict.
+function isMeaningless(range: string) {
+  return [false, true].some((includePrerelease) => {
+    if (semver.validRange(range, { includePrerelease }) === null) return false;
+    const { set } = new semver.Range(range, { includePrerelease });
+    return (
+      set.some((all) => all.every(({ value }) => value === "")) ||
+      set.every((all) => all.some(({ value }) => value === "<0.0.0-0"))
+    );
+  });
+}
+
 // The semver form of an advisory range, or undefined if it can't be used
 export function normalizeRange(range: string, ecosystem: "npm" | "PyPI") {
   const converted = ecosystem === "PyPI" ? pypiRange(range) : npmRange(range);
-  return converted !== undefined && semver.validRange(converted) !== null
+  return converted !== undefined &&
+    semver.validRange(converted) !== null &&
+    !isMeaningless(converted)
     ? converted
     : undefined;
 }
@@ -124,6 +140,10 @@ export function matchAdvisory(
   const allUsable =
     ranges.length > 0 && ranges.length === advisory.affectedRanges.length;
 
+  // Such a range shows the ranges were misread, so even a hit in another one
+  // can't be trusted. A PyPI range is checked as written too.
+  const misread = advisory.affectedRanges.some(isMeaningless);
+
   const fixed = advisory.fixedVersion
     ? ` Fixed in ${advisory.fixedVersion}.`
     : "";
@@ -144,7 +164,7 @@ export function matchAdvisory(
     ].filter((problem) => problem !== undefined);
 
     const hit =
-      evidenceProblems.length === 0
+      evidenceProblems.length === 0 && !misread
         ? ranges.find(({ range }) =>
             semver.satisfies(version, range, { includePrerelease: true })
           )
@@ -158,7 +178,11 @@ export function matchAdvisory(
 
     // An unreadable range could cover this version, so it can't be cleared
     const problems = [...evidenceProblems];
-    if (!allUsable) problems.push("the advisory has no usable range");
+    if (advisory.affectedRanges.length === 0) {
+      problems.push("the advisory has no usable range");
+    } else if (!allUsable) {
+      problems.push("a version range could not be interpreted");
+    }
     if (problems.length > 0) {
       return {
         verdict: "unknown",

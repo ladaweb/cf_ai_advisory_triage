@@ -79,31 +79,29 @@ Six real advisories from [OSV](https://osv.dev), using their summary and details
 text and their exact ranges. One run each. Full output of the latest run:
 [`evals/RESULTS.md`](evals/RESULTS.md).
 
-| Measure                                  | Original | After alias fix |
-| ---------------------------------------- | -------- | --------------- |
-| Package extracted correctly              | 5/6      | 5/6             |
-| Ecosystem extracted correctly            | 6/6      | 6/6             |
-| Affected ranges extracted exactly        | 1/6      | 2/6             |
-| Verdicts correct                         | 5/6      | 6/6             |
-| Expected "unknown" reported as unknown   | 2/2      | 2/2             |
-| Services wrongly cleared as not affected | 0        | 0               |
+| Measure                                  | Original | After alias fix | After range fix |
+| ---------------------------------------- | -------- | --------------- | --------------- |
+| Package extracted correctly              | 5/6      | 5/6             | 5/6             |
+| Ecosystem extracted correctly            | 6/6      | 6/6             | 6/6             |
+| Affected ranges extracted exactly        | 1/6      | 2/6             | 1/6             |
+| Verdicts correct                         | 5/6      | 6/6             | 5/6             |
+| Expected "unknown" reported as unknown   | 2/2      | 2/2             | 2/2             |
+| Services wrongly cleared as not affected | 0        | 0               | 0               |
 
-**The alias fix was made after the evals exposed the miss**, so the new verdict
-score is not an independent measure on this set. Prompts and extraction code were
-not changed.
+**Both fixes were made after the evals exposed a problem**, so the later columns
+are not an independent measure on this set. Prompts were not changed.
 
-- **The original miss (express).** The model extracted `express.js`, which passed
-  both checks, and the result was "no matching services" although `checkout-api`
-  runs an affected version. It is now resolved to `express`, and the summary says
-  so. The extracted package name still counts as wrong.
-- **Right verdict, wrong range.** In the new run express's first range came out as
-  `+4.19.2`, which semver reads as "any version". Any express version would have
-  been reported affected.
+- **express is still a miss.** At first the model's `express.js` led to "no
+  matching services" although `checkout-api` runs an affected version. After the
+  alias fix express passed, **only because of a bug**: the extracted range
+  `+4.19.2` was read as "any version". With that fixed, the result is `unknown`:
+  "a version range could not be interpreted". The other extracted range does
+  cover the version, but a range like this makes the whole advisory `unknown`.
 - **Range extraction is weak.** express and minimist lost a lower bound. pillow
   gave `<=10.1.0` (what its text says) where OSV has `<10.2.0`. flask gave no
   ranges.
-- **Runs differ.** requests had an invented lower bound in the first run and was
-  exact in the second; that is the whole range change.
+- **Runs differ.** requests had an invented lower bound in the first and third
+  runs and was exact in the second.
 - **Some verdicts are right despite wrong ranges.** The two `unknown` cases
   would be unknown anyway because of the inventory row.
 
@@ -138,8 +136,6 @@ tests. It also removes an empty `tools` list that Workers AI rejects.
 - **Package aliases:** only an npm name ending in `.js` or `js` is resolved, and
   only to a name in the inventory. The base could be a different package, so check
   it. Other aliases can still end in "no matching services".
-- **Malformed npm ranges:** some, such as `+4.19.2`, are read as "any version",
-  which reports a service as affected when it may not be.
 - **Versions:** comparison uses semver. Python versions beyond plain numbers
   (`rc`, `post`, local, epochs) are reported `unknown`.
 - **Coverage:** services missing from the inventory are not covered. The
@@ -179,8 +175,8 @@ node scripts/check-live.mjs https://<your-worker>.workers.dev
 
 ## Next steps
 
-1. Resolve other package aliases against a registry, warn when a name is close
-   to one in the inventory, and treat malformed npm ranges as unusable.
+1. Resolve other package aliases against a registry, and warn when a name is
+   close to one in the inventory.
 2. Accept OSV records directly, so published ranges need no extraction.
 3. Add authentication, and record who approved each remediation.
 4. Use a real inventory source, and re-verify remediations against it.

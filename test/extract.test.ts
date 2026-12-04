@@ -83,7 +83,7 @@ describe("extractAdvisory", () => {
     expect(result).not.toHaveProperty("extraction.cveId", "");
   });
 
-  it.each([[[]], [["all versions"]], [["<4.17.21", ""]]])(
+  it.each([[[]], [["all versions"]], [["<4.17.21", ""]], [["+4.17.21"]]])(
     "flags unusable ranges: %j",
     async (affectedRanges) => {
       const result = await extract({ ...correct, affectedRanges });
