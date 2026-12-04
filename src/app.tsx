@@ -5,6 +5,8 @@ import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import type { TriageAgent } from "./server";
 import { TRIAGE_PART } from "./context";
 import { TriageCard } from "./triage-card";
+import { instanceName } from "./instance";
+import type { CardFinding } from "./remediation";
 import { MAX_MESSAGE_CHARS, MESSAGE_TOO_LONG } from "./limits";
 import {
   Badge,
@@ -236,8 +238,11 @@ function Chat() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  const [name] = useState(() => instanceName());
+
   const agent = useAgent<TriageAgent>({
     agent: "TriageAgent",
+    name,
     onOpen: useCallback(() => setConnected(true), []),
     onClose: useCallback(() => setConnected(false), []),
     onError: useCallback(
@@ -432,8 +437,23 @@ function Chat() {
                   }
 
                   if (part.type === TRIAGE_PART) {
-                    const { data } = part as { data: { text: string } };
-                    return <TriageCard key={key} text={data.text} />;
+                    const { data } = part as {
+                      data: {
+                        text: string;
+                        caseId: string;
+                        findings?: CardFinding[];
+                      };
+                    };
+                    return (
+                      <TriageCard
+                        key={key}
+                        text={data.text}
+                        findings={data.findings}
+                        onApprove={(service, note) =>
+                          agent.stub.markRemediated(data.caseId, service, note)
+                        }
+                      />
+                    );
                   }
 
                   if (part.type === "text") {

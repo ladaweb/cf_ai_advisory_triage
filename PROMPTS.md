@@ -495,3 +495,15 @@ Yes, add it: when a chat message looks like an advisory (CVE/GHSA id, or "vulner
 "To check our services, paste the advisory and click 'Triage this advisory'. Results appear in the Triage result card."
 Put the detection in its own function with tests. Accept that unusual phrasings may slip through. Then run all tests, the format check, tsc, lint and build.
 ~~~~
+
+### 2026-12-04 05:21 UTC
+
+~~~~
+Before approvals: give each browser its own agent instance (a random id stored in localStorage, used as the agent name), so visitors to the public demo can't see or change each other's cases. Seed inventory per instance as today.
+Then add human approval for remediation without model tool calls:
+- A callable agent method markRemediated(caseId, service, note) that sets that finding's verdict to "remediated" and records when.
+- It only runs after an explicit Approve click in the UI; show Approve / Reject next to each affected or unknown finding in the triage result card.
+- Reject leaves the data unchanged. The model can never change findings. Validate that caseId and service exist and belong to this instance.
+Add tests for approve, reject and an invalid caseId, update the callable-methods test, and note the prompt-injection limitation for the README later.
+Then run all tests, the format check, tsc, lint and build.
+~~~~

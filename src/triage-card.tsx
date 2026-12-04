@@ -1,8 +1,107 @@
 import { code } from "@streamdown/code";
+import { useState } from "react";
 import { Streamdown } from "streamdown";
+import {
+  canRemediate,
+  decide,
+  MAX_NOTE_CHARS,
+  type CardFinding,
+  type Decision
+} from "./remediation";
+
+type Approve = (service: string, note: string) => Promise<unknown>;
+
+function FindingRow({
+  finding,
+  onApprove
+}: {
+  finding: CardFinding;
+  onApprove: Approve;
+}) {
+  const [note, setNote] = useState("");
+  const [rejected, setRejected] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const { service, verdict, remediatedAt } = finding;
+
+  const choose = async (decision: Decision) => {
+    setError("");
+    setRejected(decision === "reject");
+    setBusy(true);
+    try {
+      await decide(decision, () => onApprove(service, note));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const button =
+    "rounded-lg border border-kumo-line px-3 py-1 text-sm disabled:opacity-50";
+
+  return (
+    <li className="space-y-1">
+      <div className="text-sm">
+        <span className="font-mono">{service}</span>: {verdict}
+        {remediatedAt &&
+          ` (recorded ${new Date(remediatedAt).toLocaleString()})`}
+      </div>
+      {canRemediate(verdict) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={MAX_NOTE_CHARS}
+            placeholder="Remediation note (optional)"
+            aria-label={`Remediation note for ${service}`}
+            className="flex-1 rounded-lg border border-kumo-line bg-kumo-base px-2 py-1 text-sm"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => choose("approve")}
+            className={button}
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => choose("reject")}
+            className={button}
+          >
+            Reject
+          </button>
+        </div>
+      )}
+      {rejected && (
+        <output className="block text-xs text-kumo-subtle">
+          Not approved. Nothing was changed.
+        </output>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-kumo-danger">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
 
 // A workflow's triage result, set apart from chat replies
-export function TriageCard({ text }: { text: string }) {
+export function TriageCard({
+  text,
+  findings = [],
+  onApprove
+}: {
+  text: string;
+  findings?: CardFinding[];
+  onApprove: Approve;
+}) {
+  const actionable = findings.filter(
+    (f) => canRemediate(f.verdict) || f.verdict === "remediated"
+  );
   return (
     <section
       aria-label="Triage result"
@@ -14,6 +113,22 @@ export function TriageCard({ text }: { text: string }) {
       <Streamdown className="sd-theme p-3" plugins={{ code }} controls={false}>
         {text}
       </Streamdown>
+      {actionable.length > 0 && (
+        <div className="border-t border-kumo-line p-3">
+          <p className="mb-2 text-sm font-semibold">
+            Approve remediation (marks the finding as remediated)
+          </p>
+          <ul className="space-y-3">
+            {actionable.map((finding) => (
+              <FindingRow
+                key={finding.service}
+                finding={finding}
+                onApprove={onApprove}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

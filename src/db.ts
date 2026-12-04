@@ -31,6 +31,8 @@ export function initDatabase(sql: Sql) {
   sql`CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY, advisory TEXT, created_at TEXT, status TEXT)`;
   sql`CREATE TABLE IF NOT EXISTS findings(case_id TEXT, service TEXT, verdict TEXT, reason TEXT)`;
 
+  sql`CREATE TABLE IF NOT EXISTS remediations(case_id TEXT, service TEXT, note TEXT, remediated_at TEXT)`;
+
   const [{ count }] = sql<{
     count: number;
   }>`SELECT COUNT(*) AS count FROM inventory`;
@@ -70,12 +72,43 @@ export function saveFindings(
   caseId: string,
   findings: { service: string; verdict: string; reason: string }[]
 ) {
+  // Once triaged, a repeated step must not undo an approved remediation
+  if (getCaseStatus(sql, caseId) === "triaged") return;
   sql`DELETE FROM findings WHERE case_id = ${caseId}`;
   for (const { service, verdict, reason } of findings) {
     sql`INSERT INTO findings(case_id, service, verdict, reason)
       VALUES (${caseId}, ${service}, ${verdict}, ${reason})`;
   }
   setCaseStatus(sql, caseId, "triaged");
+}
+
+export function getCaseStatus(sql: Sql, id: string) {
+  return sql<{ status: string }>`SELECT status FROM cases WHERE id = ${id}`[0]
+    ?.status;
+}
+
+export function listFindings(sql: Sql, caseId: string) {
+  return sql<{
+    service: string;
+    verdict: string;
+    remediated_at: string | null;
+  }>`SELECT f.service, f.verdict, r.remediated_at FROM findings f
+    LEFT JOIN remediations r
+      ON r.case_id = f.case_id AND r.service = f.service
+    WHERE f.case_id = ${caseId} ORDER BY f.service`;
+}
+
+export function recordRemediation(
+  sql: Sql,
+  caseId: string,
+  service: string,
+  note: string,
+  at: string
+) {
+  sql`UPDATE findings SET verdict = 'remediated'
+    WHERE case_id = ${caseId} AND service = ${service}`;
+  sql`INSERT INTO remediations(case_id, service, note, remediated_at)
+    VALUES (${caseId}, ${service}, ${note}, ${at})`;
 }
 
 export function inventoryNames(sql: Sql) {

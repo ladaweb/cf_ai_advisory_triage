@@ -5,6 +5,9 @@ import { stepCountIs, streamText, tool, type UIMessage } from "ai";
 import { z } from "zod";
 import {
   createCase,
+  getCaseStatus,
+  listFindings,
+  recordRemediation,
   initDatabase,
   inventoryNames,
   listInventory,
@@ -13,6 +16,7 @@ import {
 } from "./db";
 import { summarize } from "./summary";
 import { needsTriage, TRIAGE_REDIRECT } from "./advisory-intent";
+import { canRemediate, MAX_NOTE_CHARS, type CardFinding } from "./remediation";
 import {
   INVENTORY_PROMPT,
   messageText,
@@ -63,6 +67,36 @@ export class TriageAgent extends AIChatAgent<Env> {
     return caseId;
   }
 
+  // Only the Approve button calls this: it is not a model tool. The case and
+  // finding are looked up in this instance's own database.
+  @callable()
+  async markRemediated(caseId: string, service: string, note = "") {
+    if ([caseId, service, note].some((value) => typeof value !== "string")) {
+      throw new Error("Invalid request.");
+    }
+    if (note.length > MAX_NOTE_CHARS) {
+      throw new Error(`Keep the note under ${MAX_NOTE_CHARS} characters.`);
+    }
+    const sql = this.sql.bind(this);
+    if (getCaseStatus(sql, caseId) === undefined) {
+      throw new Error("Unknown case.");
+    }
+    const matches = listFindings(sql, caseId).filter(
+      (finding) => finding.service === service
+    );
+    if (matches.length === 0) {
+      throw new Error("This case has no finding for that service.");
+    }
+    if (!matches.some((finding) => canRemediate(finding.verdict))) {
+      throw new Error("Only affected or unknown findings can be remediated.");
+    }
+
+    const remediatedAt = new Date().toISOString();
+    recordRemediation(sql, caseId, service, note, remediatedAt);
+    await this.refreshCard(caseId);
+    return { remediatedAt };
+  }
+
   // The next two are RPC methods for TriageWorkflow (not callable by clients)
   loadInventory() {
     return listInventory(this.sql.bind(this));
@@ -101,6 +135,11 @@ export class TriageAgent extends AIChatAgent<Env> {
       caseId: string;
       assessment: Assessment;
     };
+    // A repeated callback must not repost over a card with later approvals
+    if (this.messages.some(({ id }) => id === `triage-${caseId}`)) {
+      await this.refreshCard(caseId);
+      return;
+    }
     await this.postTriageMessage(caseId, summarize(assessment));
   }
 
@@ -130,9 +169,29 @@ export class TriageAgent extends AIChatAgent<Env> {
     // code can produce a triage card
     await this.postMessage(`triage-${caseId}`, "assistant", {
       type: TRIAGE_PART,
-      data: { text }
+      data: { text, caseId, findings: this.cardFindings(caseId) }
     });
     this.broadcast(JSON.stringify({ type: "triage-done" }));
+  }
+
+  // Verdicts shown on the card always come from the database
+  private cardFindings(caseId: string): CardFinding[] {
+    return listFindings(this.sql.bind(this), caseId).map((finding) => ({
+      service: finding.service,
+      verdict: finding.verdict,
+      remediatedAt: finding.remediated_at ?? undefined
+    }));
+  }
+
+  private async refreshCard(caseId: string) {
+    const card = this.messages.find(({ id }) => id === `triage-${caseId}`);
+    const part = card?.parts[0];
+    if (part?.type !== TRIAGE_PART) return;
+    const { data } = part as { data: { text: string } };
+    await this.postMessage(`triage-${caseId}`, "assistant", {
+      type: TRIAGE_PART,
+      data: { ...data, findings: this.cardFindings(caseId) }
+    });
   }
 
   private async postMessage(

@@ -6,6 +6,8 @@ import { TriageAgent } from "../src/server";
 import { TriageWorkflow } from "../src/workflow";
 import { MAX_MESSAGE_CHARS } from "../src/limits";
 import { TRIAGE_REDIRECT } from "../src/advisory-intent";
+import { instanceName } from "../src/instance";
+import { decide } from "../src/remediation";
 
 const callableMethods = vi.hoisted(() => [] as string[]);
 
@@ -133,8 +135,8 @@ describe("startTriage", () => {
     expect(caseRows(agent)).toEqual([]);
   });
 
-  it("is the only method clients can call", () => {
-    expect(callableMethods).toEqual(["startTriage"]);
+  it("and markRemediated are the only methods clients can call", () => {
+    expect(callableMethods).toEqual(["startTriage", "markRemediated"]);
   });
 });
 
@@ -155,5 +157,144 @@ describe("onChatMessage", () => {
     const response = await agent.onChatMessage(undefined);
     expect(await response?.text()).toBe(TRIAGE_REDIRECT);
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+// An agent whose case has been triaged by the workflow's callbacks
+async function triagedAgent() {
+  const agent = startAgent();
+  const caseId = await agent.startTriage(ADVISORY);
+  const finding = (service: string, verdict: "affected" | "not_affected") => ({
+    service,
+    verdict,
+    reason: "r",
+    unverified: false
+  });
+  const assessment = {
+    status: "assessed" as const,
+    extraction: {
+      ecosystem: "npm" as const,
+      package: "lodash",
+      affectedRanges: ["<4.17.21"]
+    },
+    unverifiedFields: [],
+    findings: [
+      finding("checkout-api", "affected"),
+      finding("auth-service", "not_affected")
+    ]
+  };
+  const complete = async () => {
+    agent.saveTriage(caseId, assessment);
+    await agent.onWorkflowComplete("TRIAGE_WORKFLOW", "wf-1", {
+      caseId,
+      assessment
+    });
+  };
+  await complete();
+  return { agent, caseId, complete };
+}
+
+// Everything a remediation could change
+const snapshot = (agent: FakeAgent) =>
+  JSON.stringify([
+    agent.db.prepare("SELECT * FROM findings ORDER BY service").all(),
+    agent.db.prepare("SELECT * FROM remediations").all(),
+    agent.messages
+  ]);
+
+const card = (agent: FakeAgent) =>
+  (agent.messages.at(-1) as unknown as { parts: { data: object }[] }).parts[0]
+    .data;
+
+describe("remediation approval", () => {
+  it("approve marks the finding, records when and updates the card", async () => {
+    const { agent, caseId, complete } = await triagedAgent();
+    const { remediatedAt } = await agent.markRemediated(
+      caseId,
+      "checkout-api",
+      "upgraded"
+    );
+
+    expect(agent.db.prepare("SELECT * FROM remediations").all()).toEqual([
+      {
+        case_id: caseId,
+        service: "checkout-api",
+        note: "upgraded",
+        remediated_at: remediatedAt
+      }
+    ]);
+    const expected = {
+      findings: [
+        { service: "auth-service", verdict: "not_affected" },
+        { service: "checkout-api", verdict: "remediated", remediatedAt }
+      ]
+    };
+    expect(card(agent)).toMatchObject(expected);
+
+    // A retried step or repeated callback must not undo it
+    await complete();
+    expect(card(agent)).toMatchObject(expected);
+  });
+
+  it("reject changes nothing", async () => {
+    const { agent, caseId } = await triagedAgent();
+    const before = snapshot(agent);
+    const mark = vi.fn(() => agent.markRemediated(caseId, "checkout-api"));
+    await decide("reject", mark);
+    expect(mark).not.toHaveBeenCalled();
+    expect(snapshot(agent)).toBe(before);
+
+    await decide("approve", mark);
+    expect(mark).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["an invalid caseId", "no-such-case", "checkout-api", /unknown case/i],
+    ["an SQL-like caseId", "' OR 1=1 --", "checkout-api", /unknown case/i],
+    ["a service not in the case", null, "image-resizer", /no finding/i],
+    ["a not_affected finding", null, "auth-service", /only affected/i]
+  ])("refuses %s", async (_name, badCase, service, message) => {
+    const { agent, caseId } = await triagedAgent();
+    const before = snapshot(agent);
+    await expect(
+      agent.markRemediated(badCase ?? caseId, service)
+    ).rejects.toThrow(message);
+    expect(snapshot(agent)).toBe(before);
+  });
+
+  it("refuses another instance's case", async () => {
+    const { caseId } = await triagedAgent();
+    const other = startAgent();
+    await expect(other.markRemediated(caseId, "checkout-api")).rejects.toThrow(
+      /unknown case/i
+    );
+  });
+
+  it("refuses to remediate twice or take a very long note", async () => {
+    const { agent, caseId } = await triagedAgent();
+    await expect(
+      agent.markRemediated(caseId, "checkout-api", "x".repeat(501))
+    ).rejects.toThrow(/under 500/);
+    await agent.markRemediated(caseId, "checkout-api");
+    await expect(agent.markRemediated(caseId, "checkout-api")).rejects.toThrow(
+      /only affected/i
+    );
+  });
+});
+
+describe("instanceName", () => {
+  it("keeps one random name per browser", () => {
+    const browser = () => {
+      const items = new Map<string, string>();
+      return {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => void items.set(key, value)
+      } as Storage;
+    };
+    const first = browser();
+    const name = instanceName(first);
+    expect(instanceName(first)).toBe(name);
+    expect(instanceName(browser())).not.toBe(name);
+    expect(name).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
