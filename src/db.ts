@@ -1,0 +1,68 @@
+import type { Agent } from "agents";
+
+type Sql = Agent<Env>["sql"];
+
+export type InventoryRow = {
+  service: string;
+  ecosystem: string;
+  package: string;
+  version: string;
+  last_seen: string;
+};
+
+// Fake services for development. Columns: service, ecosystem, package, version
+// ("" means not known), days before now that a sync last saw it.
+const SEED = [
+  ["checkout-api", "npm", "express", "4.17.1", 0],
+  ["checkout-api", "npm", "lodash", "4.17.20", 0],
+  ["auth-service", "npm", "jsonwebtoken", "8.5.1", 0],
+  ["auth-service", "npm", "axios", "1.7.4", 0],
+  ["image-resizer", "npm", "sharp", "0.33.5", 45],
+  ["image-resizer", "PyPI", "pillow", "9.5.0", 0],
+  ["report-worker", "PyPI", "requests", "2.31.0", 90],
+  ["report-worker", "PyPI", "pyyaml", "6.0.1", 0],
+  ["admin-portal", "PyPI", "django", "4.2.11", 0],
+  ["notification-hub", "PyPI", "flask", "", 0]
+] as const;
+
+// The methods must be called as agent.sql, so pass a bound function.
+export function initDatabase(sql: Sql) {
+  sql`CREATE TABLE IF NOT EXISTS inventory(service TEXT, ecosystem TEXT, package TEXT, version TEXT, last_seen TEXT)`;
+  sql`CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY, advisory TEXT, created_at TEXT, status TEXT)`;
+  sql`CREATE TABLE IF NOT EXISTS findings(case_id TEXT, service TEXT, verdict TEXT, reason TEXT)`;
+
+  const [{ count }] = sql<{
+    count: number;
+  }>`SELECT COUNT(*) AS count FROM inventory`;
+  if (count === 0) {
+    for (const [service, ecosystem, name, version] of SEED) {
+      sql`INSERT INTO inventory(service, ecosystem, package, version, last_seen)
+        VALUES (${service}, ${ecosystem}, ${name}, ${version}, '')`;
+    }
+  }
+
+  syncInventory(sql);
+}
+
+// Simulates an inventory sync so the demo stays valid over time: most rows were
+// just seen, and the stale ones stay stale by the same amount.
+function syncInventory(sql: Sql) {
+  const now = Date.now();
+  for (const [service, , name, , daysAgo] of SEED) {
+    const lastSeen = new Date(now - daysAgo * 86_400_000).toISOString();
+    sql`UPDATE inventory SET last_seen = ${lastSeen}
+      WHERE service = ${service} AND package = ${name}`;
+  }
+}
+
+export function inventoryNames(sql: Sql) {
+  return sql<{ name: string }>`SELECT service AS name FROM inventory
+    UNION SELECT package FROM inventory`.map((row) => row.name);
+}
+
+export function listInventory(sql: Sql, service?: string) {
+  const filter = service || null;
+  return sql<InventoryRow>`SELECT service, ecosystem, package, version, last_seen
+    FROM inventory WHERE ${filter} IS NULL OR service = ${filter}
+    ORDER BY service, package`;
+}

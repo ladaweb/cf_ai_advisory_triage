@@ -1,7 +1,16 @@
 import { createWorkersAI } from "workers-ai-provider";
 import { routeAgentRequest } from "agents";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
-import { streamText, type ModelMessage, type UIMessage } from "ai";
+import {
+  stepCountIs,
+  streamText,
+  tool,
+  type ModelMessage,
+  type UIMessage
+} from "ai";
+import { z } from "zod";
+import { initDatabase, inventoryNames, listInventory } from "./db";
+import { isInventoryQuestion } from "./inventory-intent";
 import {
   MAX_CONTEXT_CHARS,
   MAX_CONTEXT_MESSAGES,
@@ -9,6 +18,10 @@ import {
   MESSAGE_TOO_LONG
 } from "./limits";
 import { withDedupedStream } from "./dedupe-stream";
+
+const SYSTEM_PROMPT =
+  "You help an engineer triage security advisories. Be precise and say when you don't know.";
+const INVENTORY_PROMPT = "Use list_inventory for questions about what we run.";
 
 function messageText(message: UIMessage) {
   return message.parts
@@ -40,6 +53,10 @@ export class TriageAgent extends AIChatAgent<Env> {
   maxPersistedMessages = 100;
   chatRecovery = true;
 
+  onStart() {
+    initDatabase(this.sql.bind(this));
+  }
+
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
     const latest = [...this.messages]
       .reverse()
@@ -52,13 +69,41 @@ export class TriageAgent extends AIChatAgent<Env> {
       binding: withDedupedStream(this.env.AI)
     });
 
+    const useInventory = isInventoryQuestion(
+      latest ? messageText(latest) : "",
+      inventoryNames(this.sql.bind(this))
+    );
+
     const result = streamText({
       model: workersai("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
         sessionAffinity: this.sessionAffinity
       }),
-      system:
-        "You help an engineer triage security advisories. Be precise and say when you don't know.",
+      system: useInventory
+        ? `${SYSTEM_PROMPT} ${INVENTORY_PROMPT}`
+        : SYSTEM_PROMPT,
       messages: recentMessages(this.messages),
+      tools: useInventory
+        ? {
+            list_inventory: tool({
+              description:
+                "List the services we run, with each package, version and when it was last seen. Read-only. An empty version means the version is unknown.",
+              // Keep a parameter: with none, Llama 3.3 refuses instead of calling
+              inputSchema: z.object({
+                service: z
+                  .string()
+                  .optional()
+                  .describe("Only this service. Omit for all services.")
+              }),
+              execute: async ({ service }) =>
+                listInventory(this.sql.bind(this), service)
+            })
+          }
+        : undefined,
+      // One step to call the tool, one to answer from its result. Tools are off
+      // in the second because Llama 3.3 tends to keep calling them.
+      stopWhen: stepCountIs(2),
+      prepareStep: ({ stepNumber }) =>
+        stepNumber > 0 ? { activeTools: [] } : undefined,
       maxOutputTokens: 1024,
       abortSignal: options?.abortSignal
     });
