@@ -1,6 +1,31 @@
 # Advisory Triage
 
+**An AI agent that reads a security advisory and tells you which of your services are exposed, using an LLM only for extraction and deterministic code for every verdict.**
+
+[![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://cf-ai-advisory-triage.ladadulina.workers.dev)
+[![Sanity Check](https://github.com/ladaweb/cf_ai_advisory_triage/actions/workflows/sanity-check.yml/badge.svg)](https://github.com/ladaweb/cf_ai_advisory_triage/actions/workflows/sanity-check.yml)
+[![Semgrep](https://github.com/ladaweb/cf_ai_advisory_triage/actions/workflows/semgrep.yml/badge.svg)](https://github.com/ladaweb/cf_ai_advisory_triage/actions/workflows/semgrep.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **Live:** https://cf-ai-advisory-triage.ladadulina.workers.dev
+
+## Highlights
+
+- **Full-stack AI agent on Cloudflare:** Workers, Durable Objects (SQLite), Workflows and Workers AI (Llama 3.3), with a React + TypeScript chat UI.
+- **LLM extracts, code decides:** the model only turns advisory text into a package and version ranges; a semver matcher and safety rules produce every verdict.
+- **Guardrails against hallucination:** extracted package names and version numbers must appear in the source text, and uncertain data is reported as `unknown`, never "not affected".
+- **Human in the loop:** a reviewer approves each remediation; the model cannot change findings.
+- **Evaluated on real advisories:** an eval harness runs six real OSV advisories end to end, with zero services wrongly cleared across all runs.
+- **Tested and scanned:** 78 Vitest unit tests, type-checking and linting in GitHub Actions CI, and Semgrep security scans.
+- **Fixed an upstream streaming bug:** found and worked around doubled token streaming in `workers-ai-provider`, with regression tests.
+
+## Tech stack
+
+TypeScript · React · Vite · Cloudflare Workers · Durable Objects (SQLite) · Cloudflare Workflows · Workers AI (Llama 3.3) · Vercel AI SDK · Zod · semver · Vitest · GitHub Actions · Semgrep
+
+## What it does
 
 Paste a security advisory and click **Triage this advisory**. An LLM on Workers
 AI extracts the package and affected version ranges, a Cloudflare Workflow checks
