@@ -18,7 +18,7 @@
 - **Guardrails against hallucination:** extracted package names and version numbers must appear in the source text, and uncertain data is reported as `unknown`, never "not affected".
 - **Human in the loop:** a reviewer approves each remediation; the model cannot change findings.
 - **Evaluated on real advisories:** an eval harness runs six real OSV advisories end to end, with zero services wrongly cleared across all runs.
-- **Tested and scanned:** 78 Vitest unit tests, type-checking and linting in GitHub Actions CI, and Semgrep security scans.
+- **Tested and scanned:** 300 Vitest unit tests, type-checking and linting in GitHub Actions CI, and Semgrep security scans.
 - **Fixed an upstream streaming bug:** found and worked around doubled token streaming in `workers-ai-provider`, with regression tests.
 
 ## Tech stack
